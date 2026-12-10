@@ -368,3 +368,38 @@ test "json output of status and changes" {
     try testing.expectEqual(@as(u8, 1), try f.cmd(&.{ "changes", "--json" }));
     try testing.expectEqual(@as(usize, 0), f.out.written().len);
 }
+
+test "freeze_mounts: the global opt-out" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"mounts"}));
+    try testing.expect(f.has(.out, "freeze_mounts: on"));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "mounts", "off" }));
+    try testing.expect(f.has(.out, "only the root is frozen"));
+    var st = try f.read("etc/dkfreeze/state");
+    try testing.expect(std.mem.indexOf(u8, st, "\nfreeze_mounts=no\n") != null);
+    testing.allocator.free(st);
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "status", "--json" }));
+    const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, f.out.written(), .{});
+    defer parsed.deinit();
+    try testing.expect(!parsed.value.object.get("freeze_mounts").?.bool);
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"status"}));
+    try testing.expect(f.has(.out, "NOT frozen (freeze_mounts is off"));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "mounts", "on" }));
+    st = try f.read("etc/dkfreeze/state");
+    try testing.expect(std.mem.indexOf(u8, st, "\nfreeze_mounts=yes\n") != null);
+    testing.allocator.free(st);
+    try testing.expectEqual(@as(u8, 2), try f.cmd(&.{ "mounts", "maybe", "x" }));
+    try testing.expectEqual(@as(u8, 1), try f.cmd(&.{ "mounts", "maybe" }));
+    // enable --no-mounts, and enable keeps the setting made earlier
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "enable", "--no-mounts" }));
+    st = try f.read("etc/dkfreeze/state");
+    try testing.expect(std.mem.indexOf(u8, st, "\nfreeze_mounts=no\n") != null);
+    testing.allocator.free(st);
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "enable", "--profile", "lab" }));
+    st = try f.read("etc/dkfreeze/state");
+    try testing.expect(std.mem.indexOf(u8, st, "\nfreeze_mounts=no\n") != null);
+    testing.allocator.free(st);
+    try testing.expectEqual(@as(u8, 2), try f.cmd(&.{ "status", "--no-mounts" }));
+}

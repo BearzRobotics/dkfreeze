@@ -39,6 +39,7 @@ upper = "tmpfs"           # tmpfs | device
 size = "50%"              # tmpfs cap: digits with k m g or %
 device = ""               # LABEL=x, UUID=x, PARTUUID=x, PARTLABEL=x or /dev/..., when upper = "device"
 keep = false              # device layer only: keep it across boots (see 4.2)
+freeze_mounts = true      # also freeze the other local file systems of fstab (5.1); false: only the root
 maintenance_at = ""       # HH:MM: a RECURRING daily unattended maintenance boot (see 10.3)
 maintenance_timeout = "2h"  # how long an UNATTENDED maintenance boot may last (90m, 2h; 10.2)
 update = "auto"           # auto | custom | apk | apt | dnf | pacman | xbps | zypper | fenriros
@@ -56,7 +57,8 @@ Written by the tool on every change, from the config. Plain `key=value` lines re
 mode=on|off          persist=/home /var/log      once=maintenance|discard (optional)
 profile=protect      upper=tmpfs|device          job=upgrade (optional)
 size=50%             device=LABEL=x              update=COMMAND LINE (with job)
-keep=yes|no          gen=N                       unattended=yes|no, timeout=SECONDS (with job)
+keep=yes|no          gen=N                       freeze_mounts=yes|no
+                                           unattended=yes|no, timeout=SECONDS (with job)
 ```
 
 The initramfs hook never parses TOML and never needs the tool. `once` is a one-shot: the hook uses it for that boot and removes the line (it remounts the real root read-write for that one rewrite, then
@@ -65,7 +67,7 @@ back). `gen` counts maintenance boots scheduled: a kept device layer built again
 
 ### 2.3 Kernel words (win over the state for ONE boot)
 
-`dkfreeze=on` (freeze although the state says off), `dkfreeze=off` (do not), `dkfreeze=maintenance` (boot unfrozen, root writable, changes permanent), `dkfreeze=discard` (frozen, a device layer is cleared even if `keep`). Unknown
+`dkfreeze=on` (freeze although the state says off), `dkfreeze=off` (do not), `dkfreeze=maintenance` (boot unfrozen, root writable, changes permanent), `dkfreeze=discard` (frozen, a device layer is cleared even if `keep`). Separate: `dkfreeze.mounts=on|off` overrides `freeze_mounts` for one boot. Unknown
 values are ignored with a warning. The kernel hands `KEY=value` words to init as environment variables too; harmless. Precedence: kernel word, then `once` in the state, then `mode`. No state file and no word: the hook says nothing and does nothing.
 
 ### 2.4 Runtime files `/run/dkfreeze/`
@@ -117,6 +119,8 @@ What is not frozen, and why (all listed by `dkfreeze status` as PERSISTENT with 
 (LUKS or LVM volumes opened later by init, anything under `/dev/mapper` that its hooks do not open); a file system that does not mount read-only in the initramfs (dirty journal that needs replay, fsck needed); a missing mount point directory; an overlay that does not mount. A failure of one
 never fails the boot: that file system is left to fstab and reported. **UNKNOWN, must be tested in a VM:** init's fsck of a device the initramfs has mounted read-only (the device is busy; give those fstab entries pass 0), systemd's `fstab-generator` reading the layer's copy (assumed: it reads `/etc/fstab` after the switch),
 and dinit's mount handling on FenrirOS.
+
+**Global opt-out:** `freeze_mounts = false` (`dkfreeze mounts off`, `dkfreeze enable --no-mounts`, one boot: `dkfreeze.mounts=off`) freezes only the root. The hook then does not read fstab at all: no separate file system is mounted or overlaid by it, fstab is not rewritten, and init mounts everything from fstab as on an unfrozen system (writable, persistent). `status` says "fstab mounts: NOT frozen"; `status --json` has `freeze_mounts`. TESTED (tests/hook.sh, fake disks).
 
 ### 5.2 Rules
 - The real root must be writable for exclusions that live on it, so with such exclusions it is remounted read-write (`mount -o remount,rw`) before the overlay is mounted; the directories are created in it first (symbolic links are ignored with a warning). With none (the `public` profile) the root and every separate file system stay **read-only for the whole boot**: the strongest state.
@@ -237,7 +241,7 @@ never writes the files itself. Because the config is parsed strictly, a front en
 
 ## 15. Tested, written, unknown
 
-TESTED (run): `zig build test` (config parser, validators, state file, every command with a scratch `--root`, JSON parsed back with std.json); `tests/hook.sh` (42 checks, user+mount namespace, tmpfs and ramfs, no VM): no-op without state, frozen with tmpfs layer, file creation and deletion
+TESTED (run): `zig build test` (config parser, validators, state file, every command with a scratch `--root`, JSON parsed back with std.json); `tests/hook.sh` (47 checks, user+mount namespace, tmpfs and ramfs, no VM): no-op without state, frozen with tmpfs layer, file creation and deletion
 (whiteout) not reaching the real root, an excluded directory writing through and surviving a simulated reboot, empty `persist` leaves the real root read-only, kernel words `off`, `on`, `maintenance`, one-shot consumed, failures falling back (bad size, missing device, unknown kind, unknown mode, unknown word), bad exclusions ignored, root at `/sysroot`, redirect_dir refusal handled, the dkinitramfs hook as the recipe assembles it (core + adapter), separate fstab file systems frozen with fake disks (11 checks, 5.2); `tests/runner.sh` (10 checks, maintenance runner with stubs: success, failure stays, timeout, session, hang).
 WRITTEN, NOT RUN: the dkinitramfs integration, the dracut, initramfs-tools and mkinitcpio adapters, the systemd/dinit/OpenRC examples, `maintenance --upgrade`'s real package-manager commands, `--reboot`, remounting in a real frozen boot, bootloader recipes.
 UNKNOWN: SELinux labels on overlay (enforcing), redirect_dir=on in a real mount, ZFS lower, the `remount,rw /` question of 12, device-layer behaviour, systemd-initrd behaviour.
@@ -251,4 +255,6 @@ UNKNOWN: SELinux labels on overlay (enforcing), redirect_dir=on in a real mount,
 5. **A failed update stays in the maintenance boot** with the log and a console message; a time limit (`maintenance_timeout`, default 2h) reboots back to frozen only for unattended (scheduled) boots, never for an administrator's (10.2). ANSWERED, runner tested with stubs.
 6. **No standing boot loader entry**; the kernel word is the mechanism (11). ANSWERED.
 
-Still open, found while doing this: the fsck interplay and the fstab-generator assumptions in 5.1; whether a `--freeze-fstab=no` global opt-out is wanted besides per-mount exclusions.
+7. **Global opt-out for the fstab file systems: yes** (`freeze_mounts`, 5.1). ANSWERED, implemented.
+
+Still open, found while doing this: the fsck interplay and the fstab-generator assumptions in 5.1.

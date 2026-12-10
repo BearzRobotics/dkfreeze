@@ -187,6 +187,16 @@ FSTAB=$FS_BASE setup '' mode=on upper=tmpfs size=16m persist=
 ( PATH=/t/bin:$PATH; . /t/hook; dkf_root=/newroot; dkf_was_ro=1; dkf_state=/newroot/etc/dkfreeze/state; dkf_ex_raw=''; dkf_upper=tmpfs dkf_size=16m dkf_keep=no dkf_clear=0 dkf_gen=0 dkf_persist=''; dkf_freeze && dkf_undo; echo "mounts left: $(grep -c ' - overlay \| /run/dkfreeze/' /proc/self/mountinfo)" ) > /t/hook.out 2>&1
 grep -q "mounts left: 0" /t/hook.out && [ -e /newroot/usr/file ] && [ -d /newroot/data ]; ok $? "dkf_undo after a full freeze with separate mounts leaves nothing mounted ($(tail -1 /t/hook.out))"
 
+# 12b. the global opt-out: freeze_mounts=no (state) or dkfreeze.mounts=off (kernel word): only the root is frozen, fstab file systems are left alone
+FSTAB=$FS_BASE setup '' mode=on size=16m persist=/home freeze_mounts=no
+runhook_fake; isfrozen && [ ! -s /run/dkfreeze/mounts ] && ! grep -q ' /newroot/data ' /proc/self/mountinfo && ! grep -q ' /newroot/srv ' /proc/self/mountinfo && ! grep -q dkfreeze /newroot/etc/fstab && grep -q '^freeze_mounts=no' /run/dkfreeze/info; ok $? "freeze_mounts=no: only the root is frozen; no overlay on fstab file systems, fstab untouched"
+[ ! -d /run/dkfreeze/m ] || [ -z "$(ls /run/dkfreeze/m)" ]; ok $? "freeze_mounts=no: no separate file system was mounted by the hook"
+echo r > /newroot/usr/created3; [ -e /run/dkfreeze/layer/upper/usr/created3 ]; ok $? "freeze_mounts=no: the root is still frozen"
+FSTAB=$FS_BASE setup 'dkfreeze.mounts=off' mode=on size=16m persist=
+runhook_fake; isfrozen && [ ! -s /run/dkfreeze/mounts ] && ! grep -q ' /newroot/data ' /proc/self/mountinfo; ok $? "the kernel word dkfreeze.mounts=off does the same for one boot"
+FSTAB=$FS_BASE setup 'dkfreeze.mounts=on' mode=on size=16m persist= freeze_mounts=no
+runhook_fake; grep -q '^frozen /data' /run/dkfreeze/mounts; ok $? "dkfreeze.mounts=on overrides freeze_mounts=no for one boot"
+
 # 13. the dkinitramfs hook as the recipe builds it (core + adapter, sourced by /init with its variable $dev set)
 setup '' mode=on size=16m persist=/home
 ( dev=/dev/vda1; . /t/hook60 ) > /t/hook.out 2>&1; isfrozen && mountpoint -q /newroot/home; ok $? "dkinitramfs hook (core + adapter) freezes /newroot"

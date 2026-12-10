@@ -81,6 +81,11 @@ Without it, nothing reboots.
 Show or set what \fB\-\-upgrade\fR runs: \fBauto\fR (the first package manager found: apk, apt\-get, dnf, pacman, xbps\-install, zypper), \fBapk\fR, \fBapt\fR, \fBdnf\fR, \fBpacman\fR, \fBxbps\fR, \fBzypper\fR,
 \fBfenriros\fR (apk and dksysconf), or \fBcustom\fR with your own command line.
 .TP
+\fBmounts\fR [\fBon\fR|\fBoff\fR]
+Show or set whether the other local file systems of fstab are frozen too (\fBon\fR, the default) or only the root (\fBoff\fR: fstab file systems are left alone, writable and persistent).
+Also \fBenable \-\-no\-mounts\fR.
+For one boot: \fBdkfreeze.mounts=on\fR or \fBoff\fR on the kernel command line.
+.TP
 .B finish
 Clear a finished maintenance job (the runner calls it).
 .TP
@@ -112,7 +117,7 @@ What the initramfs hook reads: key=value lines.
 mode, info, why, lower (the real root), layer (the writable layer).
 .SH JSON
 \fBstatus \-\-json\fR: \fBschema\fR (1), \fBboot\fR (frozen, maintenance, off, failed, none), \fBwhy\fR, \fBenabled\fR, \fBnext_boot\fR (frozen, unfrozen, maintenance), \fBonce\fR, \fBjob\fR, \fBprofile\fR, \fBedited\fR, \fBupper\fR,
-\fBsize\fR, \fBdevice\fR, \fBkeep\fR, \fBpersist\fR (array), \fBmaintenance_at\fR, \fBmaintenance_timeout\fR, \fBupdate\fR, \fBmounts\fR (array of objects: \fBmount\fR, \fBfstype\fR, \fBstate\fR frozen or persistent, \fBdetail\fR), \fBunfrozen_mounts\fR (array of mount points).
+\fBsize\fR, \fBdevice\fR, \fBkeep\fR, \fBpersist\fR (array), \fBfreeze_mounts\fR, \fBmaintenance_at\fR, \fBmaintenance_timeout\fR, \fBupdate\fR, \fBmounts\fR (array of objects: \fBmount\fR, \fBfstype\fR, \fBstate\fR frozen or persistent, \fBdetail\fR), \fBunfrozen_mounts\fR (array of mount points).
 \fBchanges \-\-json\fR: \fBschema\fR, \fBchanges\fR (array of objects with \fBtype\fR A, M or D and \fBpath\fR), \fBcount\fR.
 Fields are only ever added.
 .SH EXIT STATUS

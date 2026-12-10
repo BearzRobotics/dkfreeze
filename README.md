@@ -17,7 +17,7 @@ dkfreeze update apt                  # what --upgrade runs (auto, apk, apt, dnf,
 dkfreeze disable
 ```
 
-Separate file systems from fstab (a /home or /data partition) are frozen too; `exclude` their mount point to keep one. Not frozen: the EFI partition, network and not-yet-unlocked file systems (`status` says which).
+Separate file systems from fstab (a /home or /data partition) are frozen too; `exclude` their mount point to keep one. `dkfreeze mounts off` (or `enable --no-mounts`) freezes only the root. Not frozen: the EFI partition, network and not-yet-unlocked file systems (`status` says which).
 
 Kernel words for one boot: `dkfreeze=on|off|maintenance|discard`. `dkfreeze(1)` and `docs/DKFREEZE-SPEC.md` say the rest.
 
@@ -26,7 +26,7 @@ Kernel words for one boot: `dkfreeze=on|off|maintenance|discard`. `dkfreeze(1)` 
 - `src/`: the tool (Zig 0.17.1, static). `zig build`, `zig build test`.
 - `initramfs/core/dkfreeze-hook.sh`: the overlay logic, POSIX sh. `initramfs/adapters/`: dkinitramfs (FenrirOS), dracut, initramfs-tools, mkinitcpio, generic ("call it from your init before switch_root").
 - `contrib/`: the maintenance runner and examples for systemd, dinit, OpenRC, cron, boot loaders.
-- `tests/hook.sh` (core hook, 42 checks) and `tests/runner.sh` (maintenance runner, 10 checks): user+mount namespace, no VM, no root: `sh tests/hook.sh`.
+- `tests/hook.sh` (core hook, 47 checks) and `tests/runner.sh` (maintenance runner, 10 checks): user+mount namespace, no VM, no root: `sh tests/hook.sh`.
 
 ## Status
 

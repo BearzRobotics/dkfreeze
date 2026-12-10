@@ -17,7 +17,7 @@ const usage =
     \\usage: dkfreeze [--root DIR] [--dry-run] COMMAND
     \\
     \\commands:
-    \\  enable [--profile NAME] [--upper tmpfs|device] [--size SIZE] [--device DEV] [--keep]
+    \\  enable [--profile NAME] [--upper tmpfs|device] [--size SIZE] [--device DEV] [--keep] [--no-mounts]
     \\                          freeze at every boot from the next one (default profile: protect)
     \\  disable                 stop freezing from the next boot
     \\  status [--json]         the settings, and whether THIS boot is frozen
@@ -31,6 +31,7 @@ const usage =
     \\                          the update command (see update) in that boot; --at: RECURRING, every day at that time
     \\  update [auto|apk|apt|dnf|pacman|xbps|zypper|fenriros|custom "COMMAND"]
     \\                          show or set what maintenance --upgrade runs
+    \\  mounts [on|off]        freeze the other fstab file systems too (on, the default) or only the root (off); from the next boot
     \\  finish                  clear a finished maintenance job (what the maintenance runner calls)
     \\  commit                  not implemented (use maintenance)
     \\  help, version
@@ -44,7 +45,7 @@ const usage =
     \\
 ;
 
-const Command = enum { enable, disable, status, profile, exclude, unexclude, changes, discard, maintenance, finish, update, commit, help, version };
+const Command = enum { enable, disable, status, profile, exclude, unexclude, changes, discard, maintenance, finish, update, mounts, commit, help, version };
 
 pub const Parsed = struct {
     root: []const u8 = "/",
@@ -55,6 +56,7 @@ pub const Parsed = struct {
     size: ?[]const u8 = null,
     device: ?[]const u8 = null,
     keep: bool = false,
+    mounts_arg: ?[]const u8 = null,
     dir: []const u8 = "",
     upgrade: bool = false,
     at: ?[]const u8 = null,
@@ -114,6 +116,8 @@ pub fn parseArgs(args: []const []const u8, err: *Io.Writer) (ParseError || Io.Wr
                 p.size = val;
             } else if (std.mem.eql(u8, name, "device") and have_cmd and cmd == .enable) {
                 p.device = val;
+            } else if (std.mem.eql(u8, name, "no-mounts") and have_cmd and cmd == .enable) {
+                p.mounts_arg = "off";
             } else if (std.mem.eql(u8, name, "keep") and have_cmd and cmd == .enable) {
                 p.keep = true;
             } else if (std.mem.eql(u8, name, "upgrade") and have_cmd and cmd == .maintenance) {
@@ -153,6 +157,12 @@ pub fn parseArgs(args: []const []const u8, err: *Io.Writer) (ParseError || Io.Wr
                 p.dir = a;
             } else {
                 try err.print("dkfreeze: {t} takes one directory\n", .{p.command});
+                return error.Usage;
+            },
+            .mounts => if (p.mounts_arg == null) {
+                p.mounts_arg = a;
+            } else {
+                try err.writeAll("dkfreeze: mounts takes on or off\n");
                 return error.Usage;
             },
             .update => if (p.upd_name == null) {
@@ -314,6 +324,7 @@ fn cmdEnable(c: *Ctx, p: Parsed) RunError!void {
         if (p.upper == null) cfg.upper = .device;
     }
     if (p.keep) cfg.keep = true;
+    if (p.mounts_arg) |m| cfg.freeze_mounts = std.mem.eql(u8, m, "on");
     if (cfg.upper == .device and cfg.device.len == 0) return c.fail("upper = device needs --device (a partition made for it: mkfs.ext4 -L dkfreeze /dev/...)", .{});
     if (cfg.keep and cfg.upper != .device) return c.fail("--keep needs a device layer", .{});
     cfg.enabled = true;
@@ -459,7 +470,7 @@ fn statusJson(c: *Ctx, cfg: Config, st: cfgmod.State, mode: []const u8) RunError
     try jsonStr(w, cfg.device);
     try w.print(",\"keep\":{s},\"persist\":", .{if (cfg.keep) "true" else "false"});
     try jsonList(w, cfg.persist);
-    try w.writeAll(",\"maintenance_at\":");
+    try w.print(",\"freeze_mounts\":{s},\"maintenance_at\":", .{if (cfg.freeze_mounts) "true" else "false"});
     try jsonStr(w, cfg.maintenance_at);
     try w.writeAll(",\"update\":");
     try jsonStr(w, cfg.update);
@@ -506,6 +517,7 @@ fn cmdStatus(c: *Ctx, p: Parsed) RunError!void {
     if (cfg.upper == .tmpfs) try c.out.print(", at most {s} of RAM\n", .{cfg.size}) else try c.out.print(", {s}{s}\n", .{ cfg.device, if (cfg.keep) " (kept across boots)" else " (cleared every boot)" });
     try c.out.writeAll("kept:        ");
     try printList(c, cfg.persist);
+    try c.out.print("fstab mounts: {s}\n", .{if (cfg.freeze_mounts) "frozen too (except excluded mount points)" else "NOT frozen (freeze_mounts is off: only the root)"});
     if (cfg.maintenance_at.len != 0) try c.out.print("maintenance: RECURRING, every day at {s} (upgrade, then freeze again); timeout {s}\n", .{ cfg.maintenance_at, cfg.maintenance_timeout });
     if (std.mem.eql(u8, mode, "frozen")) {
         const ml = try mountLines(c);
@@ -641,6 +653,17 @@ fn cmdUpdate(c: *Ctx, p: Parsed) RunError!void {
     if (p.upd_name != null) try note(c);
 }
 
+fn cmdMounts(c: *Ctx, p: Parsed) RunError!void {
+    var cfg = try loadConfig(c);
+    if (p.mounts_arg) |m| {
+        if (!std.mem.eql(u8, m, "on") and !std.mem.eql(u8, m, "off")) return c.fail("mounts takes on or off", .{});
+        cfg.freeze_mounts = std.mem.eql(u8, m, "on");
+        try save(c, cfg, try loadState(c));
+    }
+    try c.out.print("freeze_mounts: {s} ({s})\n", .{ if (cfg.freeze_mounts) "on" else "off", if (cfg.freeze_mounts) "the other local file systems of fstab are frozen too, except excluded mount points" else "only the root is frozen; fstab file systems are left alone, writable and persistent" });
+    if (p.mounts_arg != null) try note(c);
+}
+
 fn cmdDone(c: *Ctx) RunError!void {
     const cfg = try loadConfig(c);
     var st = try loadState(c);
@@ -719,6 +742,7 @@ pub fn run(c: *Ctx, p: Parsed) RunError!u8 {
         .maintenance => try cmdMaintenance(c, p),
         .update => try cmdUpdate(c, p),
         .finish => try cmdDone(c),
+        .mounts => try cmdMounts(c, p),
         .commit => {
             try c.err.writeAll(
                 \\dkfreeze: commit is not implemented. Copying changes from the RAM layer into the real root while the overlay is mounted is not

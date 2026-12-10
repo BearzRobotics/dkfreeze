@@ -67,6 +67,8 @@ pub const Config = struct {
     device: []const u8 = "",
     /// device layer only: keep it across boots until a maintenance boot or `discard`.
     keep: bool = false,
+    /// freeze the other local file systems of fstab too (the default); false: only the root
+    freeze_mounts: bool = true,
     persist: []const []const u8 = profiles[0].persist,
     /// HH:MM: a daily unattended maintenance boot, or "" for none.
     maintenance_at: []const u8 = "",
@@ -168,7 +170,7 @@ pub fn parse(arena: Allocator, text: []const u8, diag: *[]const u8) Error!Config
         };
         const key = std.mem.trim(u8, line[0..eq], " \t");
         const val = std.mem.trim(u8, line[eq + 1 ..], " \t");
-        if (std.mem.eql(u8, key, "enabled") or std.mem.eql(u8, key, "keep")) {
+        if (std.mem.eql(u8, key, "enabled") or std.mem.eql(u8, key, "keep") or std.mem.eql(u8, key, "freeze_mounts")) {
             const b = blk: {
                 const word = std.mem.trim(u8, if (std.mem.indexOfScalar(u8, val, '#')) |h| val[0..h] else val, " \t");
                 if (std.mem.eql(u8, word, "true")) break :blk true;
@@ -176,7 +178,7 @@ pub fn parse(arena: Allocator, text: []const u8, diag: *[]const u8) Error!Config
                 diag.* = try std.fmt.allocPrint(arena, "line {d}: {s} must be true or false", .{ line_no, key });
                 return error.Invalid;
             };
-            if (key[0] == 'e') cfg.enabled = b else cfg.keep = b;
+            if (key[0] == 'e') cfg.enabled = b else if (key[0] == 'k') cfg.keep = b else cfg.freeze_mounts = b;
         } else if (std.mem.eql(u8, key, "persist")) {
             if (val.len < 2 or val[0] != '[') {
                 diag.* = try std.fmt.allocPrint(arena, "line {d}: persist must be a list of strings", .{line_no});
@@ -291,12 +293,13 @@ pub fn render(arena: Allocator, cfg: Config) Allocator.Error![]u8 {
         \\size = "{s}"
         \\device = "{s}"
         \\keep = {s}
+        \\freeze_mounts = {s}
         \\maintenance_at = "{s}"
         \\maintenance_timeout = "{s}"
         \\update = "{s}"
         \\update_command = "{s}"
         \\
-    , .{ if (cfg.enabled) "true" else "false", cfg.profile, cfg.upper, cfg.size, cfg.device, if (cfg.keep) "true" else "false", cfg.maintenance_at, cfg.maintenance_timeout, cfg.update, cfg.update_command }) catch return error.OutOfMemory;
+    , .{ if (cfg.enabled) "true" else "false", cfg.profile, cfg.upper, cfg.size, cfg.device, if (cfg.keep) "true" else "false", if (cfg.freeze_mounts) "true" else "false", cfg.maintenance_at, cfg.maintenance_timeout, cfg.update, cfg.update_command }) catch return error.OutOfMemory;
     w.writeAll("persist = [") catch return error.OutOfMemory;
     for (cfg.persist, 0..) |p, i| w.print("{s}\"{s}\"", .{ if (i == 0) "" else ", ", p }) catch return error.OutOfMemory;
     w.writeAll("]\n") catch return error.OutOfMemory;
@@ -336,9 +339,10 @@ pub fn renderState(arena: Allocator, cfg: Config, st: State) Allocator.Error![]u
         \\size={s}
         \\device={s}
         \\keep={s}
+        \\freeze_mounts={s}
         \\gen={d}
         \\
-    , .{ if (cfg.enabled) "on" else "off", cfg.profile, cfg.upper, cfg.size, cfg.device, if (cfg.keep) "yes" else "no", st.gen }) catch return error.OutOfMemory;
+    , .{ if (cfg.enabled) "on" else "off", cfg.profile, cfg.upper, cfg.size, cfg.device, if (cfg.keep) "yes" else "no", if (cfg.freeze_mounts) "yes" else "no", st.gen }) catch return error.OutOfMemory;
     w.writeAll("persist=") catch return error.OutOfMemory;
     for (cfg.persist, 0..) |p, i| w.print("{s}{s}", .{ if (i == 0) "" else " ", p }) catch return error.OutOfMemory;
     w.writeAll("\n") catch return error.OutOfMemory;
@@ -414,6 +418,22 @@ test "config errors name the line" {
     // comments and an absent persist take the profile's preset
     const ok = try parse(a, "# hi\nprofile = \"public\"  # none\nenabled = true # on\n", &diag);
     try testing.expect(ok.enabled and ok.persist.len == 0);
+}
+
+test "freeze_mounts: default, parse, render, state" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var diag: []const u8 = "";
+    try testing.expect((Config{}).freeze_mounts);
+    const off = try parse(a, "freeze_mounts = false\n", &diag);
+    try testing.expect(!off.freeze_mounts);
+    try testing.expect((try parse(a, "freeze_mounts = true # default\n", &diag)).freeze_mounts);
+    try testing.expectError(error.Invalid, parse(a, "freeze_mounts = \"no\"\n", &diag));
+    const back = try parse(a, try render(a, off), &diag);
+    try testing.expect(!back.freeze_mounts);
+    try testing.expect(std.mem.indexOf(u8, try renderState(a, off, .{}), "\nfreeze_mounts=no\n") != null);
+    try testing.expect(std.mem.indexOf(u8, try renderState(a, .{}, .{}), "\nfreeze_mounts=yes\n") != null);
 }
 
 test "durations" {

@@ -174,7 +174,7 @@ dkf_freeze() {
         dkf_path_ok "$dkf_d" || { dkf_warn "exclusion $dkf_d ignored (not an acceptable path)"; continue; }
         dkf_ex="$dkf_ex $dkf_d"
     done
-    dkf_scan_fstab
+    if [ "$dkf_fm" = no ]; then : > /run/dkfreeze/cand; : > /run/dkfreeze/pers; : > /run/dkfreeze/mounts; else dkf_scan_fstab; fi
     # the real root moves out of the way; the overlay takes its place
     mount --move "$dkf_root" /run/dkfreeze/lower || { dkf_why="cannot move the root aside"; return 1; }
     # exclusions that live on the root itself: it is made writable and the directories are made BEFORE the overlay is mounted over it
@@ -198,7 +198,8 @@ dkf_freeze() {
             { dkf_why="the overlay does not mount (see dmesg)"; return 1; }; }
     # the separate file systems of fstab, frozen too (dkf_ovl lists their overlays, for undoing)
     dkf_ovl=''
-    dkf_freeze_mounts
+    : > /run/dkfreeze/frozen; : > /run/dkfreeze/lowers
+    [ "$dkf_fm" = no ] || dkf_freeze_mounts
     for dkf_d in $dkf_ex; do
         dkf_owner "$dkf_d" frozen || continue
         if [ -n "$dkf_ow" ]; then dkf_base=/run/dkfreeze/m/$dkf_ow${dkf_d#"$dkf_ow_mp"}; else dkf_base=/run/dkfreeze/lower$dkf_d; fi
@@ -234,7 +235,7 @@ dkfreeze_hook() {
     dkf_was_ro=''
     dkf_mounted_ro "$dkf_root" && dkf_was_ro=1
     dkf_state=$dkf_root/etc/dkfreeze/state
-    dkf_mode=off dkf_upper=tmpfs dkf_size=50% dkf_device='' dkf_keep=no dkf_persist='' dkf_once='' dkf_gen=0 dkf_clear=0 dkf_profile=''
+    dkf_mode=off dkf_upper=tmpfs dkf_size=50% dkf_device='' dkf_keep=no dkf_persist='' dkf_once='' dkf_gen=0 dkf_clear=0 dkf_profile='' dkf_fm=yes
     if [ -f "$dkf_state" ]; then
         while IFS='=' read -r dkf_k dkf_v; do
             case $dkf_k in
@@ -247,11 +248,18 @@ dkfreeze_hook() {
                 persist) dkf_persist=$dkf_v ;;
                 once) dkf_once=$dkf_v ;;
                 gen) dkf_gen=$dkf_v ;;
+                freeze_mounts) dkf_fm=$dkf_v ;;
             esac
         done < "$dkf_state"
     fi
     dkf_arg=''
-    for dkf_a in $(cat /proc/cmdline); do case $dkf_a in dkfreeze=*) dkf_arg=${dkf_a#dkfreeze=} ;; esac; done
+    for dkf_a in $(cat /proc/cmdline); do
+        case $dkf_a in
+            dkfreeze=*) dkf_arg=${dkf_a#dkfreeze=} ;;
+            dkfreeze.mounts=on) dkf_fm=yes ;;
+            dkfreeze.mounts=off) dkf_fm=no ;;
+        esac
+    done
     case $dkf_arg in '' | on | off | maintenance | discard) ;; *) dkf_warn "unknown kernel word dkfreeze=$dkf_arg: ignored"; dkf_arg='' ;; esac
 
     # a one-shot is used up by the boot it is for, and only when the kernel word did not decide
@@ -285,6 +293,7 @@ dkfreeze_hook() {
             echo "device=$dkf_device"
             echo "keep=$dkf_keep"
             echo "persist=$dkf_persist"
+            echo "freeze_mounts=$dkf_fm"
             echo "profile=$dkf_profile"
             echo "gen=$dkf_gen"
             echo "redirect_dir=$dkf_redirect"
