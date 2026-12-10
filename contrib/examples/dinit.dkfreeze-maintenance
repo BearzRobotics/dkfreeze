@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/dinit.d/dkfreeze-maintenance (a service in the boot dependency set; it exits at once outside a maintenance boot). Written, NOT TESTED here.
+type = scripted
+command = /usr/lib/dkfreeze/dkfreeze-maintenance-run
+depends-on = network
+restart = false

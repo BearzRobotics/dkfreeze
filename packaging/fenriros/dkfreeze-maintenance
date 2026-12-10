@@ -1,0 +1,6 @@
+# dinit service: runs the maintenance job in a maintenance boot only (it exits at once in any other boot). Not enabled by default:
+# add it to boot's waits-for.d to use `dkfreeze maintenance --upgrade`: ln -s ../dkfreeze-maintenance /etc/dinit.d/boot.d/dkfreeze-maintenance
+type = scripted
+command = /usr/lib/dkfreeze/dkfreeze-maintenance-run
+depends-on = network
+restart = false

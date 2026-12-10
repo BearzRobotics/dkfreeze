@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+[Unit]
+Description=dkfreeze: schedule a maintenance boot and reboot into it
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/dkfreeze maintenance --upgrade --reboot

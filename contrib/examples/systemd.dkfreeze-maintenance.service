@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/systemd/system/dkfreeze-maintenance.service, then: systemctl enable dkfreeze-maintenance (it exits at once in a frozen or normal boot). NOT TESTED.
+[Unit]
+Description=dkfreeze maintenance job
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/dkfreeze/dkfreeze-maintenance-run
+
+[Install]
+WantedBy=multi-user.target

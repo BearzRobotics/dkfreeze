@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# initramfs-tools build hook for dkfreeze (Debian, Ubuntu). NOT TESTED. Install as /etc/initramfs-tools/hooks/dkfreeze (mode 755) with
+# /usr/lib/dkfreeze/dkfreeze-hook.sh (initramfs/core/dkfreeze-hook.sh) and init-bottom/dkfreeze in /etc/initramfs-tools/scripts/init-bottom/; update-initramfs -u.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case $1 in prereqs) prereqs; exit 0 ;; esac
+# shellcheck disable=SC1091
+. /usr/share/initramfs-tools/hook-functions
+manual_add_modules overlay
+for cmd in mount umount mountpoint blkid; do
+    p=$(command -v "$cmd") && copy_exec "$p"
+done
+mkdir -p "$DESTDIR/lib/dkfreeze"
+cp /usr/lib/dkfreeze/dkfreeze-hook.sh "$DESTDIR/lib/dkfreeze/dkfreeze-hook.sh"

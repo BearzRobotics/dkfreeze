@@ -1,0 +1,11 @@
+# dkfreeze configuration (man dkfreeze). Shipped with FenrirOS: disabled until `dkfreeze enable`; maintenance updates run apk and dksysconf.
+enabled = false
+profile = "protect"
+upper = "tmpfs"
+size = "50%"
+device = ""
+keep = false
+maintenance_at = ""
+update = "fenriros"
+update_command = ""
+persist = ["/home", "/var/log"]

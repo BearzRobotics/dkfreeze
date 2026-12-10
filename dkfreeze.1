@@ -1,0 +1,121 @@
+.\" SPDX-License-Identifier: GPL-2.0-or-later
+.TH DKFREEZE 1 "2026-12-09" "dkfreeze 0.1.0-rc.1" "User Commands"
+.SH NAME
+dkfreeze \- reset the system at every reboot
+.SH SYNOPSIS
+.B dkfreeze
+[\fB\-\-root\fR \fIDIR\fR] [\fB\-\-dry\-run\fR] \fICOMMAND\fR [\fIARGS\fR]
+.SH DESCRIPTION
+.B dkfreeze
+puts a writable layer (OverlayFS, in RAM or on a disk partition) over a read\-only root file system at boot.
+Everything written afterwards, home directories included, is gone at the next reboot, except directories that were
+excluded.
+Visitors may install or break anything on a frozen machine.
+.PP
+The tool writes the configuration (\fI/etc/dkfreeze.toml\fR) and a small state file (\fI/etc/dkfreeze/state\fR), and
+sets the mode of the next boot.
+The freezing itself is done by a hook in the initramfs, which must be installed and the initramfs regenerated.
+No service manager is needed.
+Every command is non\-interactive.
+.PP
+.B Not a security boundary.
+Anyone who is root on the running system can remount the real root writable (it is at \fI/run/dkfreeze/lower\fR),
+change the state file, or edit the boot loader.
+dkfreeze undoes ordinary mess and accidents, not an attacker with root.
+.SH COMMANDS
+.TP
+\fBenable\fR [\fB\-\-profile\fR \fINAME\fR] [\fB\-\-upper\fR tmpfs|device] [\fB\-\-size\fR \fISIZE\fR] [\fB\-\-device\fR \fIDEV\fR] [\fB\-\-keep\fR]
+Freeze at every boot, from the next one.
+Without options the profile is \fBprotect\fR.
+\fISIZE\fR caps the RAM layer (512m, 2g, 50%).
+\fIDEV\fR (LABEL=, UUID=, PARTUUID=, PARTLABEL= or /dev/...) selects a partition as the layer; it is cleared at every boot.
+\fB\-\-keep\fR keeps a device layer across boots.
+.TP
+.B disable
+Stop freezing from the next boot; drops a pending one\-shot.
+.TP
+\fBstatus\fR [\fB\-\-json\fR]
+The settings, and whether this boot is frozen, in maintenance, or failed to freeze (with the reason).
+In a frozen boot it lists separate writable file systems, which are not frozen.
+.TP
+\fBprofile\fR [\fINAME\fR]
+Show the profiles or switch to one (resets the exclusions to its preset).
+.RS
+.TP
+.B protect
+keeps /home and /var/log (the default)
+.TP
+.B lab
+keeps /var/log and /data
+.TP
+.B public
+keeps nothing; the real root stays read\-only for the whole boot
+.RE
+.TP
+\fBexclude\fR \fIDIR\fR, \fBunexclude\fR \fIDIR\fR
+Keep or freeze one directory.
+It must be absolute, without \fB..\fR, blanks or \fB//\fR, and not \fB/\fR, \fB/proc\fR, \fB/sys\fR, \fB/dev\fR, \fB/run\fR or below.
+An excluded directory is a bind mount of the same directory of the real root.
+.TP
+\fBchanges\fR [\fB\-\-json\fR]
+Lists what has been written since this boot (the RAM or disk layer): \fBA\fR added, \fBM\fR modified, \fBD\fR deleted; /proc, /sys, /dev and /run are left out.
+Only in a frozen boot.
+.TP
+.B discard
+Clear a kept device layer at the next boot.
+For a RAM layer, or a device layer that is cleared anyway, it says so and does nothing.
+.TP
+\fBmaintenance\fR [\fB\-\-upgrade\fR] [\fB\-\-at\fR \fIHH:MM\fR|none] [\fB\-\-reboot\fR]
+Boot once unfrozen, with the root writable, so that changes (upgrades, new software) are permanent; the boot after that is frozen again.
+\fB\-\-upgrade\fR also runs the update command (see \fBupdate\fR) in that boot, which needs the maintenance runner
+(\fI/usr/lib/dkfreeze/dkfreeze\-maintenance\-run\fR) started at boot.
+\fB\-\-at\fR writes a daily cron job (\fI/etc/cron.d/dkfreeze\fR) that does all this and reboots; \fBnone\fR removes it.
+\fB\-\-reboot\fR reboots at once (the command \fBreboot\fR).
+Without it, nothing reboots.
+.TP
+\fBupdate\fR [\fINAME\fR | \fBcustom\fR "\fICOMMAND\fR"]
+Show or set what \fB\-\-upgrade\fR runs: \fBauto\fR (the first package manager found: apk, apt\-get, dnf, pacman, xbps\-install, zypper), \fBapk\fR, \fBapt\fR, \fBdnf\fR, \fBpacman\fR, \fBxbps\fR, \fBzypper\fR,
+\fBfenriros\fR (apk and dksysconf), or \fBcustom\fR with your own command line.
+.TP
+.B finish
+Clear a finished maintenance job (the runner calls it).
+.TP
+.B commit
+Not implemented: copying changes into the real root under a mounted overlay is unsafe.
+Use \fBmaintenance\fR.
+.SH OPTIONS
+.TP
+\fB\-\-root\fR \fIDIR\fR
+Work on the system under \fIDIR\fR (for tests and image building).
+.TP
+.B \-\-dry\-run
+Say what would be written; write nothing.
+.TP
+.B \-\-json
+With \fBstatus\fR and \fBchanges\fR: one JSON object on standard output (schema 1).
+.SH KERNEL COMMAND LINE
+\fBdkfreeze=on\fR, \fBoff\fR, \fBmaintenance\fR or \fBdiscard\fR overrides the state file for one boot.
+This is the interface to any boot loader; a boot entry with \fBdkfreeze=maintenance\fR is optional.
+.SH FILES
+.TP
+.I /etc/dkfreeze.toml
+The configuration (written by the tool; a subset of TOML).
+.TP
+.I /etc/dkfreeze/state
+What the initramfs hook reads: key=value lines.
+.TP
+.I /run/dkfreeze/
+mode, info, why, lower (the real root), layer (the writable layer).
+.SH JSON
+\fBstatus \-\-json\fR: \fBschema\fR (1), \fBboot\fR (frozen, maintenance, off, failed, none), \fBwhy\fR, \fBenabled\fR, \fBnext_boot\fR (frozen, unfrozen, maintenance), \fBonce\fR, \fBjob\fR, \fBprofile\fR, \fBedited\fR, \fBupper\fR,
+\fBsize\fR, \fBdevice\fR, \fBkeep\fR, \fBpersist\fR (array), \fBmaintenance_at\fR, \fBupdate\fR, \fBunfrozen_mounts\fR (array).
+\fBchanges \-\-json\fR: \fBschema\fR, \fBchanges\fR (array of objects with \fBtype\fR A, M or D and \fBpath\fR), \fBcount\fR.
+Fields are only ever added.
+.SH EXIT STATUS
+0 success, 1 failure (the reason on standard error), 2 usage error.
+.SH NOTES
+\fBenable\fR, \fBdisable\fR, \fBmaintenance\fR, profile and exclusion changes take effect at the next boot.
+In a frozen boot the tool writes to the real root (briefly remounting it writable if it was read\-only), because the overlay's copy would be lost.
+Separate writable file systems from fstab (a /home partition) are not frozen.
+.SH SEE ALSO
+The design: docs/DKFREEZE\-SPEC.md. \fBoverlayfs\fR(5) in the kernel documentation.

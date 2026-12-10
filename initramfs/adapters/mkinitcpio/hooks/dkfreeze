@@ -1,0 +1,8 @@
+#!/usr/bin/ash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# mkinitcpio run hook: the late hook runs with the root on /new_root, before the switch. NOT TESTED.
+# shellcheck shell=dash disable=SC1091
+run_latehook() {
+    . /lib/dkfreeze/dkfreeze-hook.sh
+    dkfreeze_hook /new_root
+}

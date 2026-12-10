@@ -1,0 +1,5 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-2.0-or-later
+# /etc/init.d/dkfreeze-maintenance; rc-update add dkfreeze-maintenance default. NOT TESTED.
+depend() { need net; }
+start() { /usr/lib/dkfreeze/dkfreeze-maintenance-run; }

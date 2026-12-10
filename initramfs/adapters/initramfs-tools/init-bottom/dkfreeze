@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# initramfs-tools init-bottom script (runs with the root on $rootmnt, before the switch). NOT TESTED.
+# shellcheck disable=SC1091
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case $1 in prereqs) prereqs; exit 0 ;; esac
+. /lib/dkfreeze/dkfreeze-hook.sh
+dkfreeze_hook "${rootmnt:-/root}"
+exit 0

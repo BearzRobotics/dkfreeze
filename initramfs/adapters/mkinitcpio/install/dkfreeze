@@ -1,0 +1,11 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# mkinitcpio build hook for dkfreeze (Arch and derivatives). NOT TESTED. Install as /etc/initcpio/install/dkfreeze, with hooks/dkfreeze as
+# /etc/initcpio/hooks/dkfreeze and the core as /usr/lib/dkfreeze/dkfreeze-hook.sh; add "dkfreeze" to HOOKS (after "filesystems") in /etc/mkinitcpio.conf.
+build() {
+    add_module overlay
+    add_binary mount; add_binary umount; add_binary mountpoint; add_binary blkid
+    add_file /usr/lib/dkfreeze/dkfreeze-hook.sh /lib/dkfreeze/dkfreeze-hook.sh
+    add_runscript
+}
+help() { echo "Freezes the root with an overlay when /etc/dkfreeze/state or dkfreeze= on the kernel line says so."; }

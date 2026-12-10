@@ -1,0 +1,31 @@
+# DRAFT recipe for FenrirOS (kept here, not in dkbuild: the dkfreeze project itself assumes no distribution; everything FenrirOS-specific is in this
+# directory). Written, NOT built. Optional package: not in default images, nothing enabled by default (docs/DKFREEZE-SPEC.md).
+# Needs a source (a tag archive of the dkfreeze repository once it exists); the sha256 is for that archive.
+name = "dkfreeze"
+version = "0.1.0_rc1"
+release = 1
+summary = "Reset-on-reboot: an overlay over a read-only root, cleared at every boot"
+license = "GPL-2.0-or-later"
+homepage = "https://github.com/BearzRobotics/dkfreeze"
+hostdeps = ["zig"]
+rundeps = ["util-linux", "dkinitramfs"]
+options = ["!check"]  # `zig build test` and tests/hook.sh run upstream; the hook test needs unshare and a user namespace
+
+install = '''
+%zig_build
+install -Dm644 dkfreeze.1 "$pkgdir/usr/share/man/man1/dkfreeze.1"
+install -Dm644 README.md "$pkgdir/usr/share/doc/dkfreeze/README.md"
+install -Dm644 docs/DKFREEZE-SPEC.md "$pkgdir/usr/share/doc/dkfreeze/DKFREEZE-SPEC.md"
+install -Dm644 LICENSE "$pkgdir/usr/share/licenses/dkfreeze/LICENSE"
+# the portable core, for any initramfs, and the maintenance runner
+install -Dm644 initramfs/core/dkfreeze-hook.sh "$pkgdir/usr/lib/dkfreeze/dkfreeze-hook.sh"
+install -Dm755 contrib/dkfreeze-maintenance-run "$pkgdir/usr/lib/dkfreeze/dkfreeze-maintenance-run"
+# FenrirOS's dkinitramfs: the core followed by the adapter is one post-mount hook (dkinitramfs copies hooks as they are)
+install -dm755 "$pkgdir/usr/lib/dkinitramfs/hooks/post-mount.d"
+cat initramfs/core/dkfreeze-hook.sh initramfs/adapters/dkinitramfs/adapter.sh > "$pkgdir/usr/lib/dkinitramfs/hooks/post-mount.d/60-dkfreeze"
+chmod 755 "$pkgdir/usr/lib/dkinitramfs/hooks/post-mount.d/60-dkfreeze"
+# the FenrirOS integration: the update preset (apk + dksysconf) and the dinit service of the maintenance runner (not enabled)
+install -Dm644 packaging/fenriros/dkfreeze.toml "$pkgdir/etc/dkfreeze.toml"
+install -Dm644 packaging/fenriros/dkfreeze-maintenance "$pkgdir/etc/dinit.d/dkfreeze-maintenance"
+'''
+# After installing: run `dkinitramfs` so the hook is in the image (the package's own post-install should do that; check). Then `dkfreeze enable`.

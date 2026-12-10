@@ -1,0 +1,24 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Runs the job `dkfreeze maintenance --upgrade` left, in the maintenance boot, once the system is up: the update command from
+# /etc/dkfreeze/state, logged to /var/log/dkfreeze-maintenance.log; then clears the job and reboots into the frozen system.
+# Start it from whatever your init system offers (examples next to this file); it does nothing in any other kind of boot.
+# POSIX sh; needs only dkfreeze, reboot and what the update command needs.
+state=/etc/dkfreeze/state
+log=/var/log/dkfreeze-maintenance.log
+[ "$(cat /run/dkfreeze/mode 2> /dev/null)" = maintenance ] || exit 0
+job='' update=''
+while IFS='=' read -r k v; do
+    case $k in job) job=$v ;; update) update=$v ;; esac
+done < "$state" 2> /dev/null
+[ "$job" = upgrade ] || exit 0
+[ -n "$update" ] || { echo "dkfreeze-maintenance-run: the job has no update command" >> "$log"; dkfreeze finish; exit 1; }
+{
+    echo "== $(date) maintenance upgrade: $update"
+    sh -c "$update"
+    echo "== exit status $?"
+} >> "$log" 2>&1
+sync
+dkfreeze finish >> "$log" 2>&1
+# the next boot is frozen again; set DKFREEZE_NO_REBOOT=1 to look first
+[ -n "${DKFREEZE_NO_REBOOT:-}" ] || reboot

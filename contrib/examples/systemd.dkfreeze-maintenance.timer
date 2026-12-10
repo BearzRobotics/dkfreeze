@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Instead of `dkfreeze maintenance --at` (cron): a timer, with dkfreeze-timer.service running `dkfreeze maintenance --upgrade --reboot`. NOT TESTED.
+# [Unit] Description=dkfreeze scheduled maintenance boot / [Timer] OnCalendar=*-*-* 03:30 / Persistent=false / [Install] WantedBy=timers.target
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Unit=dkfreeze-timer.service
+[Install]
+WantedBy=timers.target
