@@ -26,9 +26,9 @@ const usage =
     \\  unexclude DIR           freeze DIR again
     \\  changes [--json]        what has been written since this boot (the RAM layer)
     \\  discard                 clear a kept device layer at the next boot (a no-op for a RAM layer)
-    \\  maintenance [--upgrade] [--at HH:MM|none] [--reboot]
+    \\  maintenance [--upgrade] [--at HH:MM|none] [--timeout DUR] [--unattended] [--reboot]
     \\                          boot ONCE unfrozen (so changes stay), then freeze again; --upgrade runs
-    \\                          the update command (see update) in that boot; --at: every day at that time
+    \\                          the update command (see update) in that boot; --at: RECURRING, every day at that time
     \\  update [auto|apk|apt|dnf|pacman|xbps|zypper|fenriros|custom "COMMAND"]
     \\                          show or set what maintenance --upgrade runs
     \\  finish                  clear a finished maintenance job (what the maintenance runner calls)
@@ -59,6 +59,8 @@ pub const Parsed = struct {
     upgrade: bool = false,
     at: ?[]const u8 = null,
     reboot: bool = false,
+    unattended: bool = false,
+    timeout: ?[]const u8 = null,
     json: bool = false,
     upd_name: ?[]const u8 = null,
     upd_cmd: ?[]const u8 = null,
@@ -80,7 +82,7 @@ pub fn parseArgs(args: []const []const u8, err: *Io.Writer) (ParseError || Io.Wr
                 inline_val = name[eq + 1 ..];
                 name = name[0..eq];
             }
-            const takes = for ([_][]const u8{ "root", "profile", "upper", "size", "device", "at" }) |n| {
+            const takes = for ([_][]const u8{ "root", "profile", "upper", "size", "device", "at", "timeout" }) |n| {
                 if (std.mem.eql(u8, name, n)) break true;
             } else false;
             var val: []const u8 = "";
@@ -120,6 +122,10 @@ pub fn parseArgs(args: []const []const u8, err: *Io.Writer) (ParseError || Io.Wr
                 p.at = val;
             } else if (std.mem.eql(u8, name, "reboot") and have_cmd and cmd == .maintenance) {
                 p.reboot = true;
+            } else if (std.mem.eql(u8, name, "unattended") and have_cmd and cmd == .maintenance) {
+                p.unattended = true;
+            } else if (std.mem.eql(u8, name, "timeout") and have_cmd and cmd == .maintenance) {
+                p.timeout = val;
             } else if (std.mem.eql(u8, name, "json") and have_cmd and (cmd == .status or cmd == .changes)) {
                 p.json = true;
             } else if (std.mem.eql(u8, name, "help")) {
@@ -388,27 +394,19 @@ fn cmdExclude(c: *Ctx, p: Parsed, add: bool) RunError!void {
     try note(c);
 }
 
-/// Separate writable disk file systems, which a frozen root does NOT freeze (null when this boot is not frozen).
-fn otherMounts(c: *Ctx) RunError![]const []const u8 {
-    var found: std.ArrayList([]const u8) = .empty;
-    const mi = c.readAll(try c.host("/proc/self/mountinfo")) orelse return found.items;
-    var lines = std.mem.splitScalar(u8, mi, '\n');
+const MountLine = struct { state: []const u8, mount: []const u8, fstype: []const u8, detail: []const u8 };
+
+/// The fstab file systems the hook sorted in a frozen boot: /run/dkfreeze/mounts ("frozen|persistent MOUNTPOINT FSTYPE detail").
+fn mountLines(c: *Ctx) RunError![]const MountLine {
+    var found: std.ArrayList(MountLine) = .empty;
+    const txt = c.readAll(try c.host("/run/dkfreeze/mounts")) orelse return found.items;
+    var lines = std.mem.splitScalar(u8, txt, '\n');
     while (lines.next()) |l| {
-        var f = std.mem.tokenizeScalar(u8, l, ' ');
-        _ = f.next();
-        _ = f.next();
-        _ = f.next();
-        _ = f.next();
-        const mp = f.next() orelse continue;
-        const opts = f.next() orelse continue;
-        while (f.next()) |t| if (std.mem.eql(u8, t, "-")) break;
+        var f = std.mem.splitScalar(u8, l, ' ');
+        const state = f.next() orelse continue;
+        const mount = f.next() orelse continue;
         const fstype = f.next() orelse continue;
-        const real = for ([_][]const u8{ "ext4", "ext3", "ext2", "xfs", "btrfs", "f2fs", "vfat", "exfat", "ntfs3", "zfs" }) |t| {
-            if (std.mem.eql(u8, t, fstype)) break true;
-        } else false;
-        if (!real or !std.mem.startsWith(u8, opts, "rw")) continue;
-        if (std.mem.startsWith(u8, mp, "/run/dkfreeze")) continue;
-        try found.append(c.arena, try std.fmt.allocPrint(c.arena, "{s} ({s})", .{ mp, fstype }));
+        try found.append(c.arena, .{ .state = state, .mount = mount, .fstype = fstype, .detail = f.rest() });
     }
     return found.items;
 }
@@ -465,8 +463,31 @@ fn statusJson(c: *Ctx, cfg: Config, st: cfgmod.State, mode: []const u8) RunError
     try jsonStr(w, cfg.maintenance_at);
     try w.writeAll(",\"update\":");
     try jsonStr(w, cfg.update);
-    try w.writeAll(",\"unfrozen_mounts\":");
-    try jsonList(w, if (std.mem.eql(u8, mode, "frozen")) try otherMounts(c) else &.{});
+    try w.writeAll(",\"mounts\":[");
+    const ml = if (std.mem.eql(u8, mode, "frozen")) try mountLines(c) else &[_]MountLine{};
+    for (ml, 0..) |m, i| {
+        if (i != 0) try w.writeByte(',');
+        try w.writeAll("{\"mount\":");
+        try jsonStr(w, m.mount);
+        try w.writeAll(",\"fstype\":");
+        try jsonStr(w, m.fstype);
+        try w.writeAll(",\"state\":");
+        try jsonStr(w, m.state);
+        try w.writeAll(",\"detail\":");
+        try jsonStr(w, m.detail);
+        try w.writeByte('}');
+    }
+    // unfrozen_mounts: kept from the first schema-1 release: the mount points that are not frozen
+    try w.writeAll("],\"unfrozen_mounts\":[");
+    var first = true;
+    for (ml) |m| {
+        if (std.mem.eql(u8, m.state, "frozen")) continue;
+        if (!first) try w.writeByte(',');
+        first = false;
+        try jsonStr(w, m.mount);
+    }
+    try w.writeAll("],\"maintenance_timeout\":");
+    try jsonStr(w, cfg.maintenance_timeout);
     try w.writeAll("}\n");
 }
 
@@ -485,11 +506,11 @@ fn cmdStatus(c: *Ctx, p: Parsed) RunError!void {
     if (cfg.upper == .tmpfs) try c.out.print(", at most {s} of RAM\n", .{cfg.size}) else try c.out.print(", {s}{s}\n", .{ cfg.device, if (cfg.keep) " (kept across boots)" else " (cleared every boot)" });
     try c.out.writeAll("kept:        ");
     try printList(c, cfg.persist);
-    if (cfg.maintenance_at.len != 0) try c.out.print("maintenance: every day at {s} (upgrade, then freeze again)\n", .{cfg.maintenance_at});
+    if (cfg.maintenance_at.len != 0) try c.out.print("maintenance: RECURRING, every day at {s} (upgrade, then freeze again); timeout {s}\n", .{ cfg.maintenance_at, cfg.maintenance_timeout });
     if (std.mem.eql(u8, mode, "frozen")) {
-        const others = try otherMounts(c);
-        if (others.len != 0) try c.out.writeAll("NOT frozen (separate writable file systems; they keep what is written):\n");
-        for (others) |o| try c.out.print("  {s}\n", .{o});
+        const ml = try mountLines(c);
+        if (ml.len != 0) try c.out.writeAll("other file systems of fstab:\n");
+        for (ml) |m| try c.out.print("  {s:<10} {s} ({s}){s}{s}\n", .{ if (std.mem.eql(u8, m.state, "frozen")) "frozen" else "PERSISTENT", m.mount, m.fstype, if (m.detail.len != 0) ": " else "", m.detail });
     }
 }
 
@@ -626,12 +647,17 @@ fn cmdDone(c: *Ctx) RunError!void {
     st.job = "";
     st.update = "";
     st.once = "";
+    st.unattended = false;
     try save(c, cfg, st);
     try c.out.writeAll("maintenance job cleared\n");
 }
 
 fn cmdMaintenance(c: *Ctx, p: Parsed) RunError!void {
     var cfg = try loadConfig(c);
+    if (p.timeout) |t| {
+        if (cfgmod.durationSeconds(t) == null) return c.fail("--timeout is like 90m or 2h (1 minute to 48 hours)", .{});
+        cfg.maintenance_timeout = t;
+    }
     if (p.at) |t| {
         if (std.mem.eql(u8, t, "none")) {
             cfg.maintenance_at = "";
@@ -645,7 +671,7 @@ fn cmdMaintenance(c: *Ctx, p: Parsed) RunError!void {
         } else if (cfg.maintenance_at.len == 0) {
             Io.Dir.cwd().deleteFile(c.io, cron) catch {};
         } else {
-            const text = try std.fmt.allocPrint(c.arena, "# written by dkfreeze: the unattended maintenance boot\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n{d} {d} * * * root dkfreeze maintenance --upgrade --reboot\n", .{
+            const text = try std.fmt.allocPrint(c.arena, "# written by dkfreeze: the unattended maintenance boot\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n{d} {d} * * * root dkfreeze maintenance --upgrade --reboot --unattended\n", .{
                 std.fmt.parseInt(u8, cfg.maintenance_at[3..5], 10) catch 0,
                 std.fmt.parseInt(u8, cfg.maintenance_at[0..2], 10) catch 0,
             });
@@ -660,10 +686,12 @@ fn cmdMaintenance(c: *Ctx, p: Parsed) RunError!void {
     st.once = "maintenance";
     st.job = if (p.upgrade) "upgrade" else "";
     st.update = if (p.upgrade) try resolveUpdate(c, cfg) else "";
+    st.unattended = p.unattended;
+    st.timeout = cfgmod.durationSeconds(cfg.maintenance_timeout) orelse 7200;
     st.gen += 1;
     try save(c, cfg, st);
     try c.out.print("The next boot is a maintenance boot (changes are permanent){s}; the boot after it is frozen again.\n", .{if (p.upgrade) ", running: " ++ "" else ""});
-    if (p.upgrade) try c.out.print("  {s}\n  (needs the maintenance runner started at boot: contrib/)\n", .{st.update});
+    if (p.upgrade) try c.out.print("  {s}\n  (needs the maintenance runner started at boot: contrib/; if the update fails the machine STAYS in the maintenance boot{s})\n", .{ st.update, if (p.unattended) ", and an unattended boot reboots into the frozen system after the timeout" else "" });
     try note(c);
     if (p.reboot) {
         if (c.dry_run or !c.live) {

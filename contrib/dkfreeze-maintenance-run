@@ -1,24 +1,54 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Runs the job `dkfreeze maintenance --upgrade` left, in the maintenance boot, once the system is up: the update command from
-# /etc/dkfreeze/state, logged to /var/log/dkfreeze-maintenance.log; then clears the job and reboots into the frozen system.
-# Start it from whatever your init system offers (examples next to this file); it does nothing in any other kind of boot.
-# POSIX sh; needs only dkfreeze, reboot and what the update command needs.
+# /etc/dkfreeze/state, logged to /var/log/dkfreeze-maintenance.log. Start it from whatever your init system offers (examples next to this file);
+# it does nothing in any other kind of boot. POSIX sh; needs dkfreeze, reboot and what the update command needs.
+#
+# Success: the job is cleared and the machine reboots into the frozen system.
+# Failure: the machine STAYS in the maintenance boot (nothing is half-reverted), the log has the output, and a clear message goes to the console and to
+#   logged-in users (wall). Nothing reboots, so an administrator can look.
+# Timeout (state: unattended=yes and timeout=SECONDS; only for scheduled boots, `dkfreeze maintenance --at`): a watchdog started BEFORE the update
+#   reboots into the frozen system when the time is up (a hanging update included), unless somebody is logged in (best effort: `who` lists a session). A
+#   maintenance boot an administrator started (`dkfreeze maintenance` by hand, no --unattended) has no watchdog and is never rebooted by this script.
 state=/etc/dkfreeze/state
 log=/var/log/dkfreeze-maintenance.log
 [ "$(cat /run/dkfreeze/mode 2> /dev/null)" = maintenance ] || exit 0
-job='' update=''
+job='' update='' unattended=no timeout=0
 while IFS='=' read -r k v; do
-    case $k in job) job=$v ;; update) update=$v ;; esac
+    case $k in job) job=$v ;; update) update=$v ;; unattended) unattended=$v ;; timeout) timeout=$v ;; esac
 done < "$state" 2> /dev/null
 [ "$job" = upgrade ] || exit 0
-[ -n "$update" ] || { echo "dkfreeze-maintenance-run: the job has no update command" >> "$log"; dkfreeze finish; exit 1; }
-{
-    echo "== $(date) maintenance upgrade: $update"
-    sh -c "$update"
-    echo "== exit status $?"
-} >> "$log" 2>&1
-sync
+
+say() { # a message for the console, the log and every logged-in user
+    echo "dkfreeze: $*" >> "$log"
+    { echo "dkfreeze: $*" > /dev/console; } 2> /dev/null
+    command -v wall > /dev/null 2>&1 && echo "dkfreeze: $*" | wall 2> /dev/null
+}
+
+[ -n "$update" ] || { say "MAINTENANCE: the job has no update command; staying in this maintenance boot (changes are permanent)"; exit 1; }
+
+if [ "$unattended" = yes ] && [ "$timeout" -gt 0 ] 2> /dev/null; then
+    (
+        sleep "$timeout"
+        if [ -n "$(who 2> /dev/null)" ]; then
+            say "maintenance timeout reached but somebody is logged in: NOT rebooting; staying in the maintenance boot"
+            exit 0
+        fi
+        say "maintenance timeout ($timeout s) reached: rebooting into the frozen system"
+        dkfreeze finish >> "$log" 2>&1
+        reboot
+    ) > /dev/null 2>&1 &
+fi
+
+echo "== $(date) maintenance upgrade: $update" >> "$log"
+sh -c "$update" >> "$log" 2>&1
+status=$?
+echo "== exit status $status" >> "$log"
+sync -f "$log" 2> /dev/null || sync   # this file system first: a global sync can take minutes on a busy disk
 dkfreeze finish >> "$log" 2>&1
+if [ "$status" -ne 0 ]; then
+    say "MAINTENANCE UPDATE FAILED (status $status); see $log. Staying in this maintenance boot: changes are permanent, the system is NOT frozen. Reboot when done."
+    exit "$status"
+fi
 # the next boot is frozen again; set DKFREEZE_NO_REBOOT=1 to look first
 [ -n "${DKFREEZE_NO_REBOOT:-}" ] || reboot

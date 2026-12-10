@@ -73,6 +73,8 @@ pub const Config = struct {
     /// the update preset (see update_presets), "auto" or "custom"
     update: []const u8 = "auto",
     update_command: []const u8 = "",
+    /// how long an UNATTENDED (scheduled) maintenance boot may last before it reboots into the frozen system: digits and m or h
+    maintenance_timeout: []const u8 = "2h",
 };
 
 pub const Error = error{ Invalid, OutOfMemory };
@@ -119,6 +121,20 @@ pub fn validateDevice(d: []const u8) bool {
         }
     }
     return false;
+}
+
+/// A duration for the maintenance timeout: digits and m or h (1 minute to 48 hours).
+pub fn durationSeconds(d: []const u8) ?u32 {
+    if (d.len < 2) return null;
+    const unit = d[d.len - 1];
+    const n = std.fmt.parseInt(u32, d[0 .. d.len - 1], 10) catch return null;
+    const mins: u32 = switch (unit) {
+        'm' => n,
+        'h' => std.math.mul(u32, n, 60) catch return null,
+        else => return null,
+    };
+    if (mins < 1 or mins > 48 * 60) return null;
+    return mins * 60;
 }
 
 pub fn validateTime(t: []const u8) bool {
@@ -221,6 +237,12 @@ pub fn parse(arena: Allocator, text: []const u8, diag: *[]const u8) Error!Config
                     return error.Invalid;
                 }
                 cfg.update = s;
+            } else if (std.mem.eql(u8, key, "maintenance_timeout")) {
+                if (durationSeconds(s) == null) {
+                    diag.* = try std.fmt.allocPrint(arena, "line {d}: maintenance_timeout is like 90m or 2h (1 minute to 48 hours)", .{line_no});
+                    return error.Invalid;
+                }
+                cfg.maintenance_timeout = s;
             } else if (std.mem.eql(u8, key, "update_command")) {
                 if (s.len != 0 and !validateCommand(s)) {
                     diag.* = try std.fmt.allocPrint(arena, "line {d}: update_command must be one line without quotes or backslashes (put a longer one in a script)", .{line_no});
@@ -270,10 +292,11 @@ pub fn render(arena: Allocator, cfg: Config) Allocator.Error![]u8 {
         \\device = "{s}"
         \\keep = {s}
         \\maintenance_at = "{s}"
+        \\maintenance_timeout = "{s}"
         \\update = "{s}"
         \\update_command = "{s}"
         \\
-    , .{ if (cfg.enabled) "true" else "false", cfg.profile, cfg.upper, cfg.size, cfg.device, if (cfg.keep) "true" else "false", cfg.maintenance_at, cfg.update, cfg.update_command }) catch return error.OutOfMemory;
+    , .{ if (cfg.enabled) "true" else "false", cfg.profile, cfg.upper, cfg.size, cfg.device, if (cfg.keep) "true" else "false", cfg.maintenance_at, cfg.maintenance_timeout, cfg.update, cfg.update_command }) catch return error.OutOfMemory;
     w.writeAll("persist = [") catch return error.OutOfMemory;
     for (cfg.persist, 0..) |p, i| w.print("{s}\"{s}\"", .{ if (i == 0) "" else ", ", p }) catch return error.OutOfMemory;
     w.writeAll("]\n") catch return error.OutOfMemory;
@@ -283,7 +306,7 @@ pub fn render(arena: Allocator, cfg: Config) Allocator.Error![]u8 {
 /// What the state file keeps besides the config: the one-shot, the job for the
 /// maintenance boot, and the generation (bumped when the real root may change,
 /// so a kept device layer is dropped).
-pub const State = struct { gen: u32 = 0, once: []const u8 = "", job: []const u8 = "", update: []const u8 = "" };
+pub const State = struct { gen: u32 = 0, once: []const u8 = "", job: []const u8 = "", update: []const u8 = "", unattended: bool = false, timeout: u32 = 0 };
 
 pub fn parseState(text: []const u8) State {
     var st: State = .{};
@@ -296,6 +319,8 @@ pub fn parseState(text: []const u8) State {
         if (std.mem.eql(u8, k, "once")) st.once = v;
         if (std.mem.eql(u8, k, "job")) st.job = v;
         if (std.mem.eql(u8, k, "update")) st.update = v;
+        if (std.mem.eql(u8, k, "unattended")) st.unattended = std.mem.eql(u8, v, "yes");
+        if (std.mem.eql(u8, k, "timeout")) st.timeout = std.fmt.parseInt(u32, v, 10) catch 0;
     }
     return st;
 }
@@ -320,6 +345,7 @@ pub fn renderState(arena: Allocator, cfg: Config, st: State) Allocator.Error![]u
     if (st.once.len != 0) w.print("once={s}\n", .{st.once}) catch return error.OutOfMemory;
     if (st.job.len != 0) w.print("job={s}\n", .{st.job}) catch return error.OutOfMemory;
     if (st.job.len != 0 and st.update.len != 0) w.print("update={s}\n", .{st.update}) catch return error.OutOfMemory;
+    if (st.job.len != 0) w.print("unattended={s}\ntimeout={d}\n", .{ if (st.unattended) "yes" else "no", st.timeout }) catch return error.OutOfMemory;
     return buf.written();
 }
 
@@ -388,6 +414,13 @@ test "config errors name the line" {
     // comments and an absent persist take the profile's preset
     const ok = try parse(a, "# hi\nprofile = \"public\"  # none\nenabled = true # on\n", &diag);
     try testing.expect(ok.enabled and ok.persist.len == 0);
+}
+
+test "durations" {
+    try testing.expectEqual(@as(?u32, 7200), durationSeconds("2h"));
+    try testing.expectEqual(@as(?u32, 5400), durationSeconds("90m"));
+    try testing.expectEqual(@as(?u32, 172800), durationSeconds("48h"));
+    for ([_][]const u8{ "", "h", "0m", "49h", "2", "2d", "-1h", "1.5h", "99999999999h" }) |d| try testing.expectEqual(@as(?u32, null), durationSeconds(d));
 }
 
 test "update presets and commands" {

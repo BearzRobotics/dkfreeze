@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
-# shellcheck disable=SC2319,SC2034,SC1091,SC2013,SC2043  # test script: $? after a condition is intended; the hook reads rwmode and dev as /init sets them
+# shellcheck disable=SC2319,SC2034,SC1091,SC2013,SC2043,SC2030,SC2031  # test script: $? after a condition is intended; the hook reads rwmode and dev as /init sets them
 # Tests initramfs/core/dkfreeze-hook.sh (the portable core; adapters only call it) without a VM: an unprivileged user+mount namespace (unshare -rm), a tmpfs scratch root chrooted into, plain mounts.
 # The "real root" is a directory bind-mounted on /newroot (read-only, as /init leaves it). The device layer needs a block device and is NOT covered here.
 # Usage: tests/hook.sh   (no root needed)
@@ -43,7 +43,8 @@ lw() { if mountpoint -q /run/dkfreeze/lower; then echo /run/dkfreeze/lower; else
 # realroot: a real file system (its own ramfs: a tmpfs cannot be remounted read-only in a user namespace), filled, then read-only, as /init leaves the root
 realroot() { # STATE-LINES...
     mount -t ramfs -o mode=0755 realroot /newroot || exit 1
-    mkdir -p /newroot/etc/dkfreeze /newroot/home/u /newroot/var/log /newroot/usr/d1 /newroot/sbin
+    mkdir -p /newroot/etc/dkfreeze /newroot/home/u /newroot/var/log /newroot/usr/d1 /newroot/sbin /newroot/data /newroot/srv /newroot/boot/efi /newroot/mnt/x
+    [ -n "$FSTAB" ] && printf '%s\n' "$FSTAB" > /newroot/etc/fstab
     echo hello > /newroot/usr/file; echo visitor > /newroot/home/u/doc; echo log1 > /newroot/var/log/l; : > /newroot/sbin/init
     if [ $# -gt 0 ]; then for l in "$@"; do echo "$l"; done > /newroot/etc/dkfreeze/state; fi
     mount -o remount,ro /newroot
@@ -141,7 +142,52 @@ mkdir -p /sysroot; mount -t ramfs r /sysroot; mkdir -p /sysroot/etc/dkfreeze; ec
 ROOT=/sysroot runhook; [ "$(mode)" = failed ] || isfrozen; ok $? "a root without the usual directories still ends frozen or cleanly failed ($(mode))"
 ( echo z > /sysroot/zz ) 2> /dev/null; ok 0 "(info) a no-persist root is read-only underneath: $([ -e /run/dkfreeze/lower/zz ] && echo NO || echo yes)"
 
-# 12. the dkinitramfs hook as the recipe builds it (core + adapter, sourced by /init with its variable $dev set)
+# 12. separate file systems from fstab are frozen too, unless excluded. The disks are fake: a wrapper around mount turns /dev/fakeN into a bind of /t/disk/fakeN
+# (a block device cannot be mounted in a user namespace), so the read-only mounting of the lower is NOT exercised here, only the layering, exclusions and fstab handling
+mkdir -p /t/bin /t/disk
+cat > /t/bin/mount << 'WRAP'
+#!/bin/sh
+case "$*" in *remount,rw*/run/dkfreeze/m/*) eval "last=\${$#}"; exec /usr/bin/mount -o remount,bind,rw "$last" ;; esac
+for a in "$@"; do case $a in /dev/fake*) eval "last=\${$#}"; mkdir -p "/t/disk${a#/dev}"; exec /usr/bin/mount --bind "/t/disk${a#/dev}" "$last" ;; esac; done
+exec /usr/bin/mount "$@"
+WRAP
+cat > /t/bin/blkid << 'WRAP'
+#!/bin/sh
+case "$*" in *LABEL=data*) echo /dev/fake1 ;; *) exit 2 ;; esac
+WRAP
+chmod +x /t/bin/mount /t/bin/blkid
+runhook_fake() { ( PATH=/t/bin:$PATH; . /t/hook; dkfreeze_hook "${ROOT:-/newroot}" ) > /t/hook.out 2>&1; }
+FS_BASE='UUID=aaaa / ext4 defaults 0 1
+LABEL=data /data ext4 defaults 0 2
+/dev/fake2 /srv ext4 defaults 0 2
+/dev/nodev /mnt/x ext4 noauto 0 0
+LABEL=efi /boot/efi vfat defaults 0 2'
+rm -rf /t/disk/*; mkdir -p /t/disk/fake1 /t/disk/fake2; echo d1 > /t/disk/fake1/d1; echo s1 > /t/disk/fake2/s1
+FSTAB=$FS_BASE setup '' mode=on size=16m persist=/home
+runhook_fake; isfrozen; ok $? "separate mounts: frozen ($(tr '\n' ' ' < /t/hook.out))"
+[ "$(cat /newroot/data/d1)" = d1 ] && [ "$(cat /newroot/srv/s1)" = s1 ]; ok $? "the separate file systems' files are visible through their overlays"
+echo n > /newroot/data/new; echo n > /newroot/srv/new; [ ! -e /t/disk/fake1/new ] && [ ! -e /t/disk/fake2/new ] && [ -e /run/dkfreeze/layer/m/1/upper/new ]; ok $? "writes to a separate file system land in the layer, not on its disk"
+rm /newroot/data/d1; [ ! -e /newroot/data/d1 ] && [ -e /t/disk/fake1/d1 ]; ok $? "deleting a file of a separate file system is a whiteout"
+grep -q '^frozen /data ext4' /run/dkfreeze/mounts && grep -q '^frozen /srv ext4' /run/dkfreeze/mounts && grep -q '^persistent /boot/efi vfat' /run/dkfreeze/mounts && ! grep -q '/mnt/x' /run/dkfreeze/mounts; ok $? "the mounts file says frozen: /data /srv; persistent: the vfat ESP; noauto is not listed"
+grep -q '^# dkfreeze: frozen.*LABEL=data /data' /newroot/etc/fstab && grep -q '^# dkfreeze: frozen.*/dev/fake2 /srv' /newroot/etc/fstab && grep -q '^LABEL=efi /boot/efi' /newroot/etc/fstab && grep -q '^UUID=aaaa / ' /newroot/etc/fstab && ! grep -q dkfreeze /run/dkfreeze/lower/etc/fstab; ok $? "this boot's fstab has the frozen entries commented out; the real fstab is untouched"
+echo h > /newroot/home/u/doc3; [ -e /run/dkfreeze/lower/home/u/doc3 ]; ok $? "the root's own exclusion still works next to separate mounts"
+# an exclusion inside a frozen separate file system
+FSTAB=$FS_BASE setup '' mode=on size=16m 'persist=/data/keep'
+runhook_fake; mkdir -p /newroot/data/keep; echo k > /newroot/data/keep/k; echo o > /newroot/data/other; [ -e /t/disk/fake1/keep/k ] && [ ! -e /t/disk/fake1/other ]; ok $? "an excluded directory inside a separate file system is kept on that disk, the rest of it is frozen"
+# the separate mount point itself excluded: persistent, left to fstab
+FSTAB=$FS_BASE setup '' mode=on size=16m 'persist=/data'
+runhook_fake; grep -q '^persistent /data ext4 excluded' /run/dkfreeze/mounts && ! grep -q '^# dkfreeze.*LABEL=data' /newroot/etc/fstab && isfrozen && grep -q '^frozen /srv' /run/dkfreeze/mounts; ok $? "excluding a mount point leaves that file system to fstab (persistent), the others stay frozen"
+# one that cannot be mounted does not stop the rest
+FSTAB='UUID=aaaa / ext4 defaults 0 1
+LABEL=missing /data ext4 defaults 0 2
+/dev/fake2 /srv ext4 defaults 0 2' setup '' mode=on size=16m persist=
+runhook_fake; isfrozen && grep -q '^persistent /data ext4 the device' /run/dkfreeze/mounts && grep -q '^frozen /srv' /run/dkfreeze/mounts; ok $? "a device that is not there in the initramfs: that mount stays persistent, the boot is frozen ($(grep persistent /run/dkfreeze/mounts))"
+# a failing overlay after separate mounts were made: all undone
+FSTAB=$FS_BASE setup '' mode=on upper=tmpfs size=16m persist=
+( PATH=/t/bin:$PATH; . /t/hook; dkf_root=/newroot; dkf_was_ro=1; dkf_state=/newroot/etc/dkfreeze/state; dkf_ex_raw=''; dkf_upper=tmpfs dkf_size=16m dkf_keep=no dkf_clear=0 dkf_gen=0 dkf_persist=''; dkf_freeze && dkf_undo; echo "mounts left: $(grep -c ' - overlay \| /run/dkfreeze/' /proc/self/mountinfo)" ) > /t/hook.out 2>&1
+grep -q "mounts left: 0" /t/hook.out && [ -e /newroot/usr/file ] && [ -d /newroot/data ]; ok $? "dkf_undo after a full freeze with separate mounts leaves nothing mounted ($(tail -1 /t/hook.out))"
+
+# 13. the dkinitramfs hook as the recipe builds it (core + adapter, sourced by /init with its variable $dev set)
 setup '' mode=on size=16m persist=/home
 ( dev=/dev/vda1; . /t/hook60 ) > /t/hook.out 2>&1; isfrozen && mountpoint -q /newroot/home; ok $? "dkinitramfs hook (core + adapter) freezes /newroot"
 

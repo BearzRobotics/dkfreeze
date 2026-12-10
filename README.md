@@ -12,10 +12,12 @@ dkfreeze exclude /srv/books          # keep one more directory
 dkfreeze status [--json]             # is THIS boot frozen? what is configured?
 dkfreeze changes [--json]            # what has been written since boot
 dkfreeze maintenance --upgrade       # next boot: unfrozen, runs the update command; the boot after is frozen again
-dkfreeze maintenance --at 03:30      # every day at 03:30
+dkfreeze maintenance --at 03:30      # RECURRING: every day at 03:30 (not one-shot); a failed update stays in maintenance, an unattended boot reboots after maintenance_timeout (2h)
 dkfreeze update apt                  # what --upgrade runs (auto, apk, apt, dnf, pacman, xbps, zypper, fenriros, custom "CMD")
 dkfreeze disable
 ```
+
+Separate file systems from fstab (a /home or /data partition) are frozen too; `exclude` their mount point to keep one. Not frozen: the EFI partition, network and not-yet-unlocked file systems (`status` says which).
 
 Kernel words for one boot: `dkfreeze=on|off|maintenance|discard`. `dkfreeze(1)` and `docs/DKFREEZE-SPEC.md` say the rest.
 
@@ -24,11 +26,11 @@ Kernel words for one boot: `dkfreeze=on|off|maintenance|discard`. `dkfreeze(1)` 
 - `src/`: the tool (Zig 0.17.1, static). `zig build`, `zig build test`.
 - `initramfs/core/dkfreeze-hook.sh`: the overlay logic, POSIX sh. `initramfs/adapters/`: dkinitramfs (FenrirOS), dracut, initramfs-tools, mkinitcpio, generic ("call it from your init before switch_root").
 - `contrib/`: the maintenance runner and examples for systemd, dinit, OpenRC, cron, boot loaders.
-- `tests/hook.sh`: tests the core in a user+mount namespace, no VM and no root: `sh tests/hook.sh`.
+- `tests/hook.sh` (core hook, 42 checks) and `tests/runner.sh` (maintenance runner, 10 checks): user+mount namespace, no VM, no root: `sh tests/hook.sh`.
 
 ## Status
 
 0.1.0-rc.1. Tested: the tool's unit tests, the core hook in a namespace (tmpfs layer, exclusions, kernel words, one-shot, fallbacks). Written but not run: the dracut, initramfs-tools and mkinitcpio adapters, the dkinitramfs integration in a real boot, the
-device layer, SELinux enforcing, scheduled maintenance. `commit` is not implemented on purpose. Details: the spec, section 15.
+device layer, the read-only mount of real separate partitions, SELinux enforcing, scheduled maintenance. `commit` is not implemented on purpose. Details: the spec, section 15.
 
 Licence: GPL-2.0-or-later.

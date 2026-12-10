@@ -201,7 +201,7 @@ test "maintenance: one-shot, job, generation, schedule" {
     // a daily schedule writes a cron file; none removes it; a bad time is refused
     try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "maintenance", "--at", "03:30" }));
     const cron = try f.read("etc/cron.d/dkfreeze");
-    try testing.expect(std.mem.indexOf(u8, cron, "30 3 * * * root dkfreeze maintenance --upgrade --reboot\n") != null);
+    try testing.expect(std.mem.indexOf(u8, cron, "30 3 * * * root dkfreeze maintenance --upgrade --reboot --unattended\n") != null);
     testing.allocator.free(cron);
     var st2 = try f.read("etc/dkfreeze/state");
     try testing.expect(std.mem.indexOf(u8, st2, "once=") == null);
@@ -275,6 +275,44 @@ test "a broken config is reported, not overwritten" {
     const t = try f.read("etc/dkfreeze.toml");
     defer testing.allocator.free(t);
     try testing.expectEqualStrings("persist = [\"/proc\"]\n", t);
+}
+
+test "maintenance timeout and unattended flag" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "update", "custom", "x" }));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "maintenance", "--upgrade", "--unattended", "--timeout", "90m" }));
+    var st = try f.read("etc/dkfreeze/state");
+    try testing.expect(std.mem.indexOf(u8, st, "\nunattended=yes\ntimeout=5400\n") != null);
+    testing.allocator.free(st);
+    const cfg = try f.read("etc/dkfreeze.toml");
+    try testing.expect(std.mem.indexOf(u8, cfg, "maintenance_timeout = \"90m\"") != null);
+    testing.allocator.free(cfg);
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "maintenance", "--upgrade" }));
+    st = try f.read("etc/dkfreeze/state");
+    try testing.expect(std.mem.indexOf(u8, st, "\nunattended=no\ntimeout=5400\n") != null);
+    testing.allocator.free(st);
+    try testing.expectEqual(@as(u8, 1), try f.cmd(&.{ "maintenance", "--timeout", "forever" }));
+    try testing.expectEqual(@as(u8, 2), try f.cmd(&.{ "enable", "--unattended" }));
+}
+
+test "status shows frozen and persistent mounts of a frozen boot" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try f.put("run/dkfreeze/mode", "frozen\n");
+    try f.put("run/dkfreeze/mounts", "frozen /data ext4 /dev/sdb1\npersistent /boot/efi vfat not a type overlayfs can use as a lower layer\n");
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"status"}));
+    try testing.expect(f.has(.out, "frozen     /data (ext4)") and f.has(.out, "PERSISTENT /boot/efi (vfat)"));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "status", "--json" }));
+    const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, f.out.written(), .{});
+    defer parsed.deinit();
+    const o = parsed.value.object;
+    try testing.expectEqual(@as(usize, 2), o.get("mounts").?.array.items.len);
+    try testing.expectEqualStrings("persistent", o.get("mounts").?.array.items[1].object.get("state").?.string);
+    try testing.expectEqualStrings("/boot/efi", o.get("unfrozen_mounts").?.array.items[0].string);
+    try testing.expectEqualStrings("2h", o.get("maintenance_timeout").?.string);
 }
 
 test "update: presets, auto-detection, done" {

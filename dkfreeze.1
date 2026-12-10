@@ -36,7 +36,7 @@ Stop freezing from the next boot; drops a pending one\-shot.
 .TP
 \fBstatus\fR [\fB\-\-json\fR]
 The settings, and whether this boot is frozen, in maintenance, or failed to freeze (with the reason).
-In a frozen boot it lists separate writable file systems, which are not frozen.
+In a frozen boot it lists the other file systems of fstab: \fBfrozen\fR (overlaid, like the root) or \fBPERSISTENT\fR (excluded, or not possible to freeze, with the reason).
 .TP
 \fBprofile\fR [\fINAME\fR]
 Show the profiles or switch to one (resets the exclusions to its preset).
@@ -55,7 +55,9 @@ keeps nothing; the real root stays read\-only for the whole boot
 \fBexclude\fR \fIDIR\fR, \fBunexclude\fR \fIDIR\fR
 Keep or freeze one directory.
 It must be absolute, without \fB..\fR, blanks or \fB//\fR, and not \fB/\fR, \fB/proc\fR, \fB/sys\fR, \fB/dev\fR, \fB/run\fR or below.
-An excluded directory is a bind mount of the same directory of the real root.
+An excluded directory is a bind mount of the same directory of the real file system.
+Separate file systems of \fI/etc/fstab\fR (a /home or /data partition) are frozen too, unless their mount point is excluded: naming a mount point leaves that file system to fstab, writable and persistent.
+vfat (the EFI partition), network and encrypted file systems the initramfs cannot open are never frozen.
 .TP
 \fBchanges\fR [\fB\-\-json\fR]
 Lists what has been written since this boot (the RAM or disk layer): \fBA\fR added, \fBM\fR modified, \fBD\fR deleted; /proc, /sys, /dev and /run are left out.
@@ -65,11 +67,13 @@ Only in a frozen boot.
 Clear a kept device layer at the next boot.
 For a RAM layer, or a device layer that is cleared anyway, it says so and does nothing.
 .TP
-\fBmaintenance\fR [\fB\-\-upgrade\fR] [\fB\-\-at\fR \fIHH:MM\fR|none] [\fB\-\-reboot\fR]
+\fBmaintenance\fR [\fB\-\-upgrade\fR] [\fB\-\-at\fR \fIHH:MM\fR|none] [\fB\-\-timeout\fR \fIDUR\fR] [\fB\-\-unattended\fR] [\fB\-\-reboot\fR]
 Boot once unfrozen, with the root writable, so that changes (upgrades, new software) are permanent; the boot after that is frozen again.
 \fB\-\-upgrade\fR also runs the update command (see \fBupdate\fR) in that boot, which needs the maintenance runner
 (\fI/usr/lib/dkfreeze/dkfreeze\-maintenance\-run\fR) started at boot.
-\fB\-\-at\fR writes a daily cron job (\fI/etc/cron.d/dkfreeze\fR) that does all this and reboots; \fBnone\fR removes it.
+If the update fails, the machine stays in the maintenance boot (permanent changes, not frozen) with a message on the console and in \fI/var/log/dkfreeze\-maintenance.log\fR.
+\fB\-\-at\fR writes a \fBrecurring\fR daily cron job (\fI/etc/cron.d/dkfreeze\fR, every day until \fBnone\fR; not a one\-shot) that does all this with \fB\-\-unattended\fR and reboots.
+An unattended maintenance boot reboots into the frozen system when \fBmaintenance_timeout\fR (set with \fB\-\-timeout\fR, default 2h) has passed, unless a login session exists; a maintenance boot started by hand never has that timer.
 \fB\-\-reboot\fR reboots at once (the command \fBreboot\fR).
 Without it, nothing reboots.
 .TP
@@ -108,7 +112,7 @@ What the initramfs hook reads: key=value lines.
 mode, info, why, lower (the real root), layer (the writable layer).
 .SH JSON
 \fBstatus \-\-json\fR: \fBschema\fR (1), \fBboot\fR (frozen, maintenance, off, failed, none), \fBwhy\fR, \fBenabled\fR, \fBnext_boot\fR (frozen, unfrozen, maintenance), \fBonce\fR, \fBjob\fR, \fBprofile\fR, \fBedited\fR, \fBupper\fR,
-\fBsize\fR, \fBdevice\fR, \fBkeep\fR, \fBpersist\fR (array), \fBmaintenance_at\fR, \fBupdate\fR, \fBunfrozen_mounts\fR (array).
+\fBsize\fR, \fBdevice\fR, \fBkeep\fR, \fBpersist\fR (array), \fBmaintenance_at\fR, \fBmaintenance_timeout\fR, \fBupdate\fR, \fBmounts\fR (array of objects: \fBmount\fR, \fBfstype\fR, \fBstate\fR frozen or persistent, \fBdetail\fR), \fBunfrozen_mounts\fR (array of mount points).
 \fBchanges \-\-json\fR: \fBschema\fR, \fBchanges\fR (array of objects with \fBtype\fR A, M or D and \fBpath\fR), \fBcount\fR.
 Fields are only ever added.
 .SH EXIT STATUS
@@ -116,6 +120,5 @@ Fields are only ever added.
 .SH NOTES
 \fBenable\fR, \fBdisable\fR, \fBmaintenance\fR, profile and exclusion changes take effect at the next boot.
 In a frozen boot the tool writes to the real root (briefly remounting it writable if it was read\-only), because the overlay's copy would be lost.
-Separate writable file systems from fstab (a /home partition) are not frozen.
 .SH SEE ALSO
 The design: docs/DKFREEZE\-SPEC.md. \fBoverlayfs\fR(5) in the kernel documentation.
