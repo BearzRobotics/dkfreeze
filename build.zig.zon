@@ -4,5 +4,5 @@
     .version = "0.1.0-rc.1",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
-    .paths = .{ "build.zig", "build.zig.zon", "src", "initramfs", "dinit", "LICENSE", "README.md", "dkfreeze.1" },
+    .paths = .{ "build.zig", "build.zig.zon", "src", "initramfs", "contrib", "packaging", "docs", "tests", "LICENSE", "README.md", "dkfreeze.1" },
 }
