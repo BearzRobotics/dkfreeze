@@ -447,4 +447,4 @@ Source code and releases: https://github.com/BearzRobotics/dkfreeze
 
 # VERSION
 
-This manual describes dkfreeze 0.1.0-rc.2.
+This manual describes dkfreeze 0.1.0-rc.3.

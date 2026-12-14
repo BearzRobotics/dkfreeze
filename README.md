@@ -31,7 +31,7 @@ Kernel words for one boot: `dkfreeze=on|off|maintenance|discard`. `dkfreeze --he
 
 ## Status
 
-0.1.0-rc.2. Tested: the tool's unit tests, the core hook in a namespace (tmpfs layer, exclusions, kernel words, one-shot, fallbacks). Written but not run: the dracut, initramfs-tools and mkinitcpio adapters, the dkinitramfs integration in a real boot, the
+0.1.0-rc.3. Tested: the tool's unit tests, the core hook in a namespace (tmpfs layer, exclusions, kernel words, one-shot, fallbacks). Written but not run: the dracut, initramfs-tools and mkinitcpio adapters, the dkinitramfs integration in a real boot, the
 device layer, the read-only mount of real separate partitions, SELinux enforcing, scheduled maintenance. `commit` is not implemented on purpose. Details: the spec, section 15.
 
 Licence: GPL-2.0-or-later.

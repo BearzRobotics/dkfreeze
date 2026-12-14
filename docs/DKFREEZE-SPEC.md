@@ -1,6 +1,6 @@
 # dkfreeze: reset on reboot (design)
 
-Status: design plus a first implementation (0.1.0-rc.2). Sections say what was TESTED (run, with the result), what is only WRITTEN, and what is UNKNOWN.
+Status: design plus a first implementation (0.1.0-rc.3). Sections say what was TESTED (run, with the result), what is only WRITTEN, and what is UNKNOWN.
 
 dkfreeze puts a writable layer over a read-only root with OverlayFS, in RAM (tmpfs) or on a disk/partition that is cleared at every boot. Everything a user or a program changes
 disappears at the next boot, /home included, unless the directory is excluded. Prior art: Ubuntu's overlayroot, Faronics Deep Freeze. The use case: library and lab computers where visitors may

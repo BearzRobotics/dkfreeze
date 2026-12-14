@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-rc.3 - 2026-12-13
 
 - `-h` works as `--help` and `-V` as `--version`.
 - Per-command help: `dkfreeze COMMAND --help`, `COMMAND -h` and `dkfreeze help COMMAND` print that command's usage on standard output (exit 0, nothing written); an unknown command after `help` is a usage error (exit 2).
