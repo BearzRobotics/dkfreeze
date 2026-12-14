@@ -1,7 +1,7 @@
 .{
     .name = .dkfreeze,
     .fingerprint = 0x4f613c8e473a61aa,
-    .version = "0.1.0-rc.1",
+    .version = "0.1.0-rc.2",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{},
     .paths = .{ "build.zig", "build.zig.zon", "src", "initramfs", "contrib", "packaging", "docs", "tests", "LICENSE", "README.md", "dkfreeze.1" },

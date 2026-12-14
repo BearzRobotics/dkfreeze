@@ -2,7 +2,7 @@
 # directory). Written, NOT built. Optional package: not in default images, nothing enabled by default (docs/DKFREEZE-SPEC.md).
 # Needs a source (a tag archive of the dkfreeze repository once it exists); the sha256 is for that archive.
 name = "dkfreeze"
-version = "0.1.0_rc1"
+version = "0.1.0_rc2"
 release = 1
 summary = "Reset-on-reboot: an overlay over a read-only root, cleared at every boot"
 license = "GPL-2.0-or-later"
