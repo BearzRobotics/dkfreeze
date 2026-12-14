@@ -21,7 +21,7 @@ dkfreeze - reset the system at every reboot (an OverlayFS layer over a read-only
     dkfreeze mounts [on|off]
     dkfreeze finish
     dkfreeze commit
-    dkfreeze help | --help | version | --version
+    dkfreeze help [COMMAND] | COMMAND --help | -h | --help | -V | --version | version
 
 # DESCRIPTION
 
@@ -51,7 +51,7 @@ Not a security boundary. Whoever is root on the running system can remount the r
 
 Bold represents literal commands, options and keywords. Italic or uppercase placeholders (DIR, NAME, SIZE) are values you supply. [item] is optional; a | b are alternatives.
 
-Option placement: --root and --dry-run are accepted anywhere on the command line; --help and --version are accepted after the command (or alone). Every other option is accepted only after its own command; elsewhere it is a usage error ("unknown or misplaced option"). Options take their value as "--opt VALUE" or "--opt=VALUE". There is no "--" terminator and no single-letter option: -h and -V are rejected as unknown commands. Use help or --help, version or --version.
+Option placement: --root and --dry-run are accepted anywhere on the command line; --help (-h) and --version (-V) are accepted after the command (or alone). Every other option is accepted only after its own command; elsewhere it is a usage error ("unknown or misplaced option"). Options take their value as "--opt VALUE" or "--opt=VALUE". There is no "--" terminator; -h and -V are the only single-letter options.
 
 The first argument that is not an option is the command. A directory for exclude always begins with /, so it can never be mistaken for an option.
 
@@ -100,7 +100,7 @@ maintenance [--upgrade] [--at HH:MM|none] [--timeout DUR] [--unattended] [--rebo
 : Usage: dkfreeze maintenance --upgrade --reboot
 
 update [NAME | custom "COMMAND"]
-: Show or set what maintenance --upgrade runs, then print "update: NAME" and "runs: COMMAND". NAME is one of auto, apk, apt, dnf, pacman, xbps, zypper, fenriros or custom:
+: Show or set what maintenance --upgrade runs, then print "update: NAME" and "runs: COMMAND". With update = auto and no package manager found it exits 1 after printing "update: auto" (the setting is saved). NAME is one of auto, apk, apt, dnf, pacman, xbps, zypper, fenriros or custom:
 
 | Name | Command run (with sh -c) |
 |---|---|
@@ -125,8 +125,8 @@ finish
 commit
 : Not implemented, on purpose: copying changes from the layer into the real root while the overlay is mounted on it is unsafe (the kernel documents this as undefined behaviour). It prints an explanation on standard error and exits 1. To keep a change, run maintenance, reboot, and make the change there.
 
-help, --help, version, --version
-: help prints the usage text and version prints "dkfreeze VERSION", both on standard output, exit 0. The --help and --version forms replace the command given before them (dkfreeze enable --help prints help and does not enable anything); an operand after them is a usage error (dkfreeze --help enable exits 2). The help is one text for all commands; there is no per-command help.
+help [COMMAND], -h, --help, version, -V, --version
+: help prints the usage text and version prints "dkfreeze VERSION", both on standard output, exit 0, with no side effects. help COMMAND, COMMAND --help and COMMAND -h print the usage of that one command (dkfreeze enable --help prints the help of enable and does not enable anything); an unknown COMMAND, or a second operand, is a usage error (exit 2).
 
 # OPTIONS
 
@@ -136,10 +136,10 @@ Global options
 : Work on the system under DIR instead of /: every file read or written is under DIR (the configuration, state, cron job, /run/dkfreeze). For tests and image building. With a --root other than / the tool never remounts or reboots.
 
 --dry-run
-: Print the files that would be written ("would write PATH:" followed by the content) and write nothing. It applies to the commands that write: enable, disable, profile NAME, exclude, unexclude, discard (when it would act), maintenance, update NAME, mounts on|off, finish. The message at the end of a command still says what the command would have done ("dkfreeze disabled from the next boot."), but nothing was done.
+: Print the files that would be written ("would write PATH:" followed by the content) and write nothing. It applies to the commands that write: enable, disable, profile NAME, exclude, unexclude, discard (when it would act), maintenance, update NAME, mounts on|off, finish. The closing message of disable says "would disable dkfreeze from the next boot"; the other commands still word their closing message as if done, but nothing was done.
 
---help, --version
-: As the commands help and version; place them after the command or alone.
+-h, --help, -V, --version
+: As the commands help and version; after a command, --help shows that command's usage.
 
 Command options
 
@@ -194,8 +194,8 @@ changes --json prints {"schema":1,"changes":[{"type":"A","path":"/x"},...],"coun
 
 | Status | Meaning |
 |---|---|
-| 0 | Success. This includes commands that find nothing to do ("Nothing to do", "was not kept") and update when it could only show that no package manager was found (the message is on standard error). |
-| 1 | Failure: refused value, unreadable or invalid configuration, cannot write, not a frozen boot (changes), commit. The reason is on standard error. |
+| 0 | Success. This includes commands that find nothing to do ("Nothing to do", "was not kept") and help and version. |
+| 1 | Failure: refused value, update auto with no package manager found (the setting is saved, the reason is on standard error), unreadable or invalid configuration, cannot write, not a frozen boot (changes), commit. The reason is on standard error. |
 | 2 | Usage error: unknown command or option, misplaced option, missing or extra operand. |
 
 A command that fails before writing leaves the files unchanged. Files are written by rename, so a configuration or state file is either the old or the new version.
@@ -381,7 +381,7 @@ this boot is not frozen: there is no layer to list
 : changes only works in a frozen boot.
 
 no package manager found (...): dkfreeze update custom "COMMAND"
-: update = auto found none; choose a preset or a custom command.
+: update = auto found none (exit 1; for the update command the setting is saved); choose a preset or a custom command.
 
 cannot make the real root writable for the change
 : In a frozen boot the remount of /run/dkfreeze/lower failed. Run as root; check that the real root is not mounted by something else.
@@ -427,7 +427,7 @@ Linux with OverlayFS and a POSIX sh with mount --bind and --move in the initramf
 
 # LIMITATIONS
 
-The setting takes effect at the next boot. commit is not implemented. Only one configuration file and no per-user settings. The help is a single text. Device layers, SELinux enforcing, scheduled maintenance and the non-FenrirOS adapters are untested on real systems (docs/DKFREEZE-SPEC.md, section 15).
+The setting takes effect at the next boot. commit is not implemented. Only one configuration file and no per-user settings. Device layers, SELinux enforcing, scheduled maintenance and the non-FenrirOS adapters are untested on real systems (docs/DKFREEZE-SPEC.md, section 15).
 
 # CAVEATS
 

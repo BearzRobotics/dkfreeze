@@ -327,7 +327,8 @@ test "update: presets, auto-detection, done" {
     try testing.expectEqual(@as(u8, 1), try f.cmd(&.{ "update", "apt", "x" }));
     try testing.expectEqual(@as(u8, 1), try f.cmd(&.{ "update", "custom", "bad \"quote\"" }));
     // auto finds what the root has
-    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "update", "auto" }));
+    try testing.expectEqual(@as(u8, 1), try f.cmd(&.{ "update", "auto" }));
+    try testing.expect(f.has(.err, "no package manager"));
     try f.put("usr/bin/dnf", "");
     try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"update"}));
     try testing.expect(f.has(.out, "runs: dnf -y upgrade"));
@@ -412,7 +413,51 @@ test "help names every command and global option" {
     inline for (comptime std.meta.fieldNames(main.Command)) |name| {
         try testing.expect(f.has(.out, name));
     }
-    for ([_][]const u8{ "--root", "--dry-run", "--profile", "--upper", "--size", "--device", "--keep", "--no-mounts", "--json", "--upgrade", "--at", "--timeout", "--unattended", "--reboot", "EXAMPLES", "Exit status" }) |w| {
+    for ([_][]const u8{ "--root", "--dry-run", "-h", "-V", "--profile", "--upper", "--size", "--device", "--keep", "--no-mounts", "--json", "--upgrade", "--at", "--timeout", "--unattended", "--reboot", "EXAMPLES", "Exit status" }) |w| {
         try testing.expect(f.has(.out, w));
     }
+}
+
+test "short options and per-command help" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"-V"}));
+    try testing.expect(f.has(.out, "dkfreeze 0.1.0"));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"-h"}));
+    try testing.expect(f.has(.out, "COMMANDS (settings)"));
+    inline for (comptime std.meta.fieldNames(main.Command)) |name| {
+        for ([_][]const u8{ "--help", "-h" }) |flag| {
+            try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ name, flag }));
+            try testing.expect(f.has(.out, "USAGE: dkfreeze " ++ name));
+            try testing.expect(!f.has(.out, "COMMANDS (settings)"));
+            try testing.expectEqual(@as(usize, 0), f.err.written().len);
+        }
+        try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "help", name }));
+        try testing.expect(f.has(.out, "USAGE: dkfreeze " ++ name));
+    }
+    // help is free of side effects, even with options that would otherwise write
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "enable", "--profile", "lab", "--help" }));
+    try testing.expect(!f.exists("etc/dkfreeze.toml"));
+    try testing.expect(f.has(.out, "--no-mounts"));
+    try testing.expectEqual(@as(u8, 2), try f.cmd(&.{ "help", "nonsense" }));
+    try testing.expect(f.has(.err, "not a command"));
+    try testing.expectEqual(@as(u8, 2), try f.cmd(&.{ "help", "enable", "status" }));
+}
+
+test "status names the job; maintenance wording; dry-run disable" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "update", "custom", "my-updater" }));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "maintenance", "--upgrade" }));
+    try testing.expect(f.has(.out, "maintenance boot (changes are permanent), which runs the update command; the boot"));
+    try testing.expect(!f.has(.out, "running:"));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"status"}));
+    try testing.expect(f.has(.out, "maintenance (one-shot), then the job upgrade\n"));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{ "--dry-run", "disable" }));
+    try testing.expect(f.has(.out, "would disable"));
+    try testing.expect(!f.has(.out, "dkfreeze disabled"));
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"disable"}));
+    try testing.expect(f.has(.out, "dkfreeze disabled from the next boot."));
 }

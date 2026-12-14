@@ -19,7 +19,7 @@ dkfreeze disable
 
 Separate file systems from fstab (a /home or /data partition) are frozen too; `exclude` their mount point to keep one. `dkfreeze mounts off` (or `enable --no-mounts`) freezes only the root. Not frozen: the EFI partition, network and not-yet-unlocked file systems (`status` says which).
 
-Kernel words for one boot: `dkfreeze=on|off|maintenance|discard`. `dkfreeze --help` lists every command; `man dkfreeze` (source: `docs/manpages/dkfreeze.md`) is the full reference; `docs/DKFREEZE-SPEC.md` is the design. Only `help`, `--help`, `version` and `--version` exist (no `-h`/`-V`).
+Kernel words for one boot: `dkfreeze=on|off|maintenance|discard`. `dkfreeze --help` lists every command; `man dkfreeze` (source: `docs/manpages/dkfreeze.md`) is the full reference; `docs/DKFREEZE-SPEC.md` is the design. `dkfreeze help COMMAND` (or `COMMAND --help`) shows one command; `-h` and `-V` work as `--help` and `--version`.
 
 ## Parts
 

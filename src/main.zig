@@ -18,7 +18,7 @@ const usage =
     \\
     \\USAGE:
     \\    dkfreeze [--root DIR] [--dry-run] COMMAND [COMMAND-OPTIONS] [ARGUMENTS]
-    \\    dkfreeze help | --help | version | --version
+    \\    dkfreeze help [COMMAND] | COMMAND --help | -h | --help | -V | --version | version
     \\
     \\The tool only writes /etc/dkfreeze.toml and /etc/dkfreeze/state and sets the mode of the
     \\NEXT boot. The freezing is done by a hook in the initramfs (see dkfreeze(1), INSTALLATION).
@@ -72,12 +72,15 @@ const usage =
     \\    discard           Clear a kept device layer at the next boot (no-op for a RAM layer).
     \\    finish            Clear a finished maintenance job (the maintenance runner calls it).
     \\    commit            Not implemented (unsafe under a mounted overlay): use maintenance.
-    \\    help, version     Print this text / the version on standard output; exit 0.
+    \\    help [COMMAND]    Print this text, or the usage of one COMMAND, on standard output; exit 0.
+    \\    version           Print the version on standard output; exit 0.
     \\
     \\GLOBAL OPTIONS (anywhere on the command line):
     \\    --root DIR        Work on the system under DIR instead of / (tests, image building).
     \\    --dry-run         Print the files that would be written; write nothing.
-    \\    --help, --version Same as the commands help and version (-h and -V are not accepted).
+    \\    -h, --help        Same as help; after a command (dkfreeze enable --help) it shows that
+    \\                      command's usage and does nothing else.
+    \\    -V, --version     Same as the command version.
     \\  Command options (--profile, --json, ...) are valid only after their own command.
     \\
     \\EXAMPLES:
@@ -95,12 +98,113 @@ const usage =
     \\
 ;
 
+/// The usage of one command, for `dkfreeze help COMMAND` and `dkfreeze COMMAND --help`.
+fn commandHelp(cmd: Command) []const u8 {
+    return switch (cmd) {
+        .enable =>
+        \\USAGE: dkfreeze enable [--profile NAME] [--upper tmpfs|device] [--size SIZE]
+        \\                      [--device DEV] [--keep] [--no-mounts]
+        \\Freeze at every boot, from the next one. Default profile: protect.
+        \\    --profile NAME  protect (keeps /home /var/log), lab (keeps /var/log /data)
+        \\                    or public (keeps nothing); resets the kept list
+        \\    --upper KIND    tmpfs (RAM, the default) or device (a partition)
+        \\    --size SIZE     cap of the RAM layer: 512m, 2g, 1024k or 50% (default 50%)
+        \\    --device DEV    LABEL=x, UUID=x, PARTUUID=x, PARTLABEL=x or /dev/...;
+        \\                    implies --upper device; cleared at every boot
+        \\    --keep          keep a device layer across boots (needs a device layer)
+        \\    --no-mounts     freeze only the root, not the other fstab file systems
+        \\
+        ,
+        .disable =>
+        \\USAGE: dkfreeze disable
+        \\Stop freezing from the next boot; drops a pending one-shot and job.
+        \\
+        ,
+        .status =>
+        \\USAGE: dkfreeze status [--json]
+        \\Show the settings and whether THIS boot is frozen, in maintenance or failed.
+        \\
+        ,
+        .profile =>
+        \\USAGE: dkfreeze profile [NAME]
+        \\Show the profiles (* = current), or switch to NAME (protect, lab, public)
+        \\and reset the kept list to its preset.
+        \\
+        ,
+        .exclude =>
+        \\USAGE: dkfreeze exclude DIR
+        \\Keep DIR across reboots (absolute, no .. blanks // ; not / /proc /sys /dev /run).
+        \\
+        ,
+        .unexclude =>
+        \\USAGE: dkfreeze unexclude DIR
+        \\Freeze DIR again.
+        \\
+        ,
+        .changes =>
+        \\USAGE: dkfreeze changes [--json]
+        \\List what has been written since boot (A added, M modified, D deleted).
+        \\Only in a frozen boot.
+        \\
+        ,
+        .discard =>
+        \\USAGE: dkfreeze discard
+        \\Clear a kept device layer at the next boot (no-op for a RAM layer).
+        \\
+        ,
+        .maintenance =>
+        \\USAGE: dkfreeze maintenance [--upgrade] [--at HH:MM|none] [--timeout DUR]
+        \\                          [--unattended] [--reboot]
+        \\Boot ONCE unfrozen with the root writable; the boot after is frozen again.
+        \\    --upgrade       also run the update command in that boot
+        \\    --at HH:MM      RECURRING: every day at that time (24 h); none removes it
+        \\    --timeout DUR   unattended boots reboot after DUR (90m, 2h; default 2h)
+        \\    --unattended    this boot is scheduled (the timeout applies)
+        \\    --reboot        run reboot now
+        \\
+        ,
+        .finish =>
+        \\USAGE: dkfreeze finish
+        \\Clear a finished maintenance job (the maintenance runner calls it).
+        \\
+        ,
+        .update =>
+        \\USAGE: dkfreeze update [NAME | custom "COMMAND"]
+        \\Show or set what maintenance --upgrade runs. NAME: auto, apk, apt, dnf, pacman,
+        \\xbps, zypper, fenriros or custom. Exit 1 if auto finds no package manager.
+        \\
+        ,
+        .mounts =>
+        \\USAGE: dkfreeze mounts [on|off]
+        \\Show or set whether the other local fstab file systems are frozen.
+        \\
+        ,
+        .commit =>
+        \\USAGE: dkfreeze commit
+        \\Not implemented (unsafe under a mounted overlay): use maintenance. Exit 1.
+        \\
+        ,
+        .help =>
+        \\USAGE: dkfreeze help [COMMAND]
+        \\Print the usage of dkfreeze, or of one COMMAND.
+        \\
+        ,
+        .version =>
+        \\USAGE: dkfreeze version
+        \\Print the version.
+        \\
+        ,
+    };
+}
+
 pub const Command = enum { enable, disable, status, profile, exclude, unexclude, changes, discard, maintenance, finish, update, mounts, commit, help, version };
 
 pub const Parsed = struct {
     root: []const u8 = "/",
     dry_run: bool = false,
     command: Command = .help,
+    /// The command whose usage `help` prints; null for the full text.
+    topic: ?Command = null,
     profile: ?[]const u8 = null,
     upper: ?[]const u8 = null,
     size: ?[]const u8 = null,
@@ -126,7 +230,7 @@ pub fn parseArgs(args: []const []const u8, err: *Io.Writer) (ParseError || Io.Wr
     var have_cmd = false;
     var i: usize = 0;
     while (i < args.len) : (i += 1) {
-        const a = args[i];
+        const a = if (std.mem.eql(u8, args[i], "-h")) "--help" else if (std.mem.eql(u8, args[i], "-V")) "--version" else args[i];
         if (std.mem.startsWith(u8, a, "--")) {
             var name = a[2..];
             var inline_val: ?[]const u8 = null;
@@ -183,6 +287,11 @@ pub fn parseArgs(args: []const []const u8, err: *Io.Writer) (ParseError || Io.Wr
             } else if (std.mem.eql(u8, name, "json") and have_cmd and (cmd == .status or cmd == .changes)) {
                 p.json = true;
             } else if (std.mem.eql(u8, name, "help")) {
+                if (have_cmd) {
+                    p.topic = p.command;
+                    p.command = .help;
+                    return p;
+                }
                 p.command = .help;
                 have_cmd = true;
             } else if (std.mem.eql(u8, name, "version")) {
@@ -221,6 +330,15 @@ pub fn parseArgs(args: []const []const u8, err: *Io.Writer) (ParseError || Io.Wr
                 p.upd_cmd = a;
             } else {
                 try err.writeAll("dkfreeze: update takes a name, and for custom one command in quotes\n");
+                return error.Usage;
+            },
+            .help => if (p.topic == null) {
+                p.topic = std.meta.stringToEnum(Command, a) orelse {
+                    try err.print("dkfreeze: no help for {s}: not a command (dkfreeze help)\n", .{a});
+                    return error.Usage;
+                };
+            } else {
+                try err.writeAll("dkfreeze: help takes one command\n");
                 return error.Usage;
             },
             .profile => if (p.profile == null) {
@@ -400,7 +518,7 @@ fn cmdDisable(c: *Ctx) RunError!void {
     st.once = "";
     st.job = "";
     try save(c, cfg, st);
-    try c.out.writeAll("dkfreeze disabled from the next boot.\n");
+    try c.out.writeAll(if (c.dry_run) "would disable dkfreeze from the next boot (dry run: nothing written).\n" else "dkfreeze disabled from the next boot.\n");
     try note(c);
 }
 
@@ -476,7 +594,7 @@ fn jsonStr(w: *Io.Writer, s: []const u8) !void {
     try w.writeByte('"');
     for (s) |ch| switch (ch) {
         '"' => try w.writeAll("\\\""),
-        '\\' => try w.writeAll("\\\\"),
+        '\\' => try w.writeAll("\\"),
         '\n' => try w.writeAll("\\n"),
         '\r' => try w.writeAll("\\r"),
         '\t' => try w.writeAll("\\t"),
@@ -560,7 +678,7 @@ fn cmdStatus(c: *Ctx, p: Parsed) RunError!void {
     try c.out.print("boot:        {s}\n", .{if (std.mem.eql(u8, mode, "frozen")) "FROZEN (changes vanish at reboot)" else if (std.mem.eql(u8, mode, "maintenance")) "MAINTENANCE (changes are permanent)" else if (std.mem.eql(u8, mode, "off")) "unfrozen (dkfreeze=off on the kernel line)" else if (std.mem.eql(u8, mode, "failed")) "NOT FROZEN: the hook failed (see below)" else "not frozen (the hook did nothing)"});
     if (std.mem.eql(u8, mode, "failed")) try c.out.print("  why:       {s}\n", .{try trimmedFile(c, "/run/dkfreeze/why")});
     try c.out.print("next boot:   {s}", .{if (st.once.len != 0) "" else if (cfg.enabled) "frozen\n" else "not frozen\n"});
-    if (st.once.len != 0) try c.out.print("{s} (one-shot){s}\n", .{ st.once, if (st.job.len != 0) ", then the job " else "" });
+    if (st.once.len != 0) if (st.job.len != 0) try c.out.print("{s} (one-shot), then the job {s}\n", .{ st.once, st.job }) else try c.out.print("{s} (one-shot)\n", .{st.once});
     if (st.job.len != 0 and st.once.len == 0) try c.out.print("             job waiting: {s}\n", .{st.job});
     try c.out.print("profile:     {s}{s}\n", .{ cfg.profile, if (cfgmod.edited(cfg)) " (edited)" else "" });
     try c.out.print("layer:       {t}", .{cfg.upper});
@@ -696,9 +814,7 @@ fn cmdUpdate(c: *Ctx, p: Parsed) RunError!void {
         try save(c, cfg, try loadState(c));
     }
     try c.out.print("update: {s}\n", .{cfg.update});
-    const cmd = resolveUpdate(c, cfg) catch {
-        return;
-    };
+    const cmd = try resolveUpdate(c, cfg);
     try c.out.print("runs: {s}\n", .{cmd});
     if (p.upd_name != null) try note(c);
 }
@@ -763,7 +879,7 @@ fn cmdMaintenance(c: *Ctx, p: Parsed) RunError!void {
     st.timeout = cfgmod.durationSeconds(cfg.maintenance_timeout) orelse 7200;
     st.gen += 1;
     try save(c, cfg, st);
-    try c.out.print("The next boot is a maintenance boot (changes are permanent){s}; the boot after it is frozen again.\n", .{if (p.upgrade) ", running: " ++ "" else ""});
+    try c.out.print("The next boot is a maintenance boot (changes are permanent){s}; the boot after it is frozen again.\n", .{if (p.upgrade) ", which runs the update command" else ""});
     if (p.upgrade) try c.out.print("  {s}\n  (needs the maintenance runner started at boot: contrib/; if the update fails the machine STAYS in the maintenance boot{s})\n", .{ st.update, if (p.unattended) ", and an unattended boot reboots into the frozen system after the timeout" else "" });
     try note(c);
     if (p.reboot) {
@@ -779,7 +895,7 @@ fn cmdMaintenance(c: *Ctx, p: Parsed) RunError!void {
 
 pub fn run(c: *Ctx, p: Parsed) RunError!u8 {
     switch (p.command) {
-        .help => try c.out.writeAll(usage),
+        .help => try c.out.writeAll(if (p.topic) |t| commandHelp(t) else usage),
         .version => try c.out.print("dkfreeze {s}\n", .{build_options.version}),
         .enable => try cmdEnable(c, p),
         .disable => try cmdDisable(c),
