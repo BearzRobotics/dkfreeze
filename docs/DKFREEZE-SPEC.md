@@ -78,7 +78,7 @@ every initramfs system carries across the switch (checked in section 13).
 ### 2.5 JSON output
 
 `dkfreeze status --json` and `dkfreeze changes --json` print one JSON object on stdout, schema version 1 (`"schema":1`; fields are only ever added). `status`: `boot` (frozen|maintenance|off|failed|none), `why`, `enabled`,
-`next_boot` (frozen|unfrozen|maintenance), `once`, `job`, `profile`, `edited`, `upper`, `size`, `device`, `keep`, `persist` (array), `maintenance_at`, `update`, `mounts` (array of `{"mount","fstype","state":"frozen|persistent","detail"}`: the fstab file systems of a frozen boot), `unfrozen_mounts` (the mount points whose state is not frozen), `maintenance_timeout`. `changes`: `changes` (array of `{"type":"A|M|D","path":...}`) and `count`. Errors go to stderr as text with exit status 1 and nothing on stdout. TESTED (unit tests parse the output with std.json).
+`next_boot` (frozen|unfrozen|maintenance), `once`, `job`, `profile`, `edited`, `upper`, `size`, `device`, `keep`, `persist` (array), `freeze_mounts`, `maintenance_at`, `update`, `mounts` (array of `{"mount","fstype","state":"frozen|persistent","detail"}`: the fstab file systems of a frozen boot), `unfrozen_mounts` (the mount points whose state is not frozen), `maintenance_timeout`. `changes`: `changes` (array of `{"type":"A|M|D","path":...}`) and `count`. Errors go to stderr as text with exit status 1 and nothing on stdout. TESTED (unit tests parse the output with std.json).
 
 ## 3. Profiles
 
