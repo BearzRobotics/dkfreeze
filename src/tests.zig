@@ -403,3 +403,16 @@ test "freeze_mounts: the global opt-out" {
     testing.allocator.free(st);
     try testing.expectEqual(@as(u8, 2), try f.cmd(&.{ "status", "--no-mounts" }));
 }
+
+test "help names every command and global option" {
+    var f: Fixture = undefined;
+    try f.init();
+    defer f.deinit();
+    try testing.expectEqual(@as(u8, 0), try f.cmd(&.{"--help"}));
+    inline for (comptime std.meta.fieldNames(main.Command)) |name| {
+        try testing.expect(f.has(.out, name));
+    }
+    for ([_][]const u8{ "--root", "--dry-run", "--profile", "--upper", "--size", "--device", "--keep", "--no-mounts", "--json", "--upgrade", "--at", "--timeout", "--unattended", "--reboot", "EXAMPLES", "Exit status" }) |w| {
+        try testing.expect(f.has(.out, w));
+    }
+}

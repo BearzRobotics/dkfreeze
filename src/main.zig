@@ -14,38 +14,88 @@ const linux = std.os.linux;
 pub const config = cfgmod;
 
 const usage =
-    \\usage: dkfreeze [--root DIR] [--dry-run] COMMAND
+    \\dkfreeze - reset the system at every reboot (an overlay over a read-only root).
     \\
-    \\commands:
-    \\  enable [--profile NAME] [--upper tmpfs|device] [--size SIZE] [--device DEV] [--keep] [--no-mounts]
-    \\                          freeze at every boot from the next one (default profile: protect)
-    \\  disable                 stop freezing from the next boot
-    \\  status [--json]         the settings, and whether THIS boot is frozen
-    \\  profile [NAME]          show the profiles, or switch to one (resets the exclusions to its preset)
-    \\  exclude DIR             keep DIR across reboots (it comes from the real root)
-    \\  unexclude DIR           freeze DIR again
-    \\  changes [--json]        what has been written since this boot (the RAM layer)
-    \\  discard                 clear a kept device layer at the next boot (a no-op for a RAM layer)
-    \\  maintenance [--upgrade] [--at HH:MM|none] [--timeout DUR] [--unattended] [--reboot]
-    \\                          boot ONCE unfrozen (so changes stay), then freeze again; --upgrade runs
-    \\                          the update command (see update) in that boot; --at: RECURRING, every day at that time
-    \\  update [auto|apk|apt|dnf|pacman|xbps|zypper|fenriros|custom "COMMAND"]
-    \\                          show or set what maintenance --upgrade runs
-    \\  mounts [on|off]        freeze the other fstab file systems too (on, the default) or only the root (off); from the next boot
-    \\  finish                  clear a finished maintenance job (what the maintenance runner calls)
-    \\  commit                  not implemented (use maintenance)
-    \\  help, version
+    \\USAGE:
+    \\    dkfreeze [--root DIR] [--dry-run] COMMAND [COMMAND-OPTIONS] [ARGUMENTS]
+    \\    dkfreeze help | --help | version | --version
     \\
-    \\options:
-    \\  --root DIR              work on the system under DIR (default /)
-    \\  --dry-run               say what would be written; write nothing
+    \\The tool only writes /etc/dkfreeze.toml and /etc/dkfreeze/state and sets the mode of the
+    \\NEXT boot. The freezing is done by a hook in the initramfs (see dkfreeze(1), INSTALLATION).
+    \\Every command is non-interactive. Most changes apply from the next boot.
     \\
-    \\Not a security boundary: whoever is root can undo it. Read dkfreeze(1).
-    \\exit status: 0 ok, 1 failed, 2 usage
+    \\COMMANDS (settings):
+    \\    enable [--profile NAME] [--upper tmpfs|device] [--size SIZE] [--device DEV]
+    \\           [--keep] [--no-mounts]
+    \\                      Freeze at every boot, from the next one. Default profile: protect.
+    \\                      --profile NAME  protect (keeps /home /var/log), lab (keeps /var/log
+    \\                                      /data) or public (keeps nothing); resets the kept list
+    \\                      --upper KIND    tmpfs (RAM, the default) or device (a partition)
+    \\                      --size SIZE     cap of the RAM layer: 512m, 2g, 1024k or 50% (default 50%)
+    \\                      --device DEV    LABEL=x, UUID=x, PARTUUID=x, PARTLABEL=x or /dev/...;
+    \\                                      implies --upper device; the partition is cleared at
+    \\                                      every boot (never formatted by dkfreeze)
+    \\                      --keep          keep a device layer across boots (needs a device layer)
+    \\                      --no-mounts     freeze only the root, not the other fstab file systems
+    \\    disable           Stop freezing from the next boot; drops a pending one-shot.
+    \\    profile [NAME]    Show the profiles (* = current), or switch to one and reset the kept
+    \\                      list to its preset.
+    \\    exclude DIR       Keep DIR across reboots (absolute, no .. blanks // ; not / /proc /sys
+    \\                      /dev /run). A mount point of fstab left alone is excluded too.
+    \\    unexclude DIR     Freeze DIR again.
+    \\    mounts [on|off]   Show or set whether the other local fstab file systems are frozen
+    \\                      (on, the default) or only the root (off).
+    \\    update [NAME | custom "COMMAND"]
+    \\                      Show or set what maintenance --upgrade runs. NAME: auto (first of
+    \\                      apk, apt-get, dnf, pacman, xbps-install, zypper found), apk, apt, dnf,
+    \\                      pacman, xbps, zypper, fenriros, or custom with a one-line command
+    \\                      (no quotes inside, no backslashes, at most 512 bytes).
+    \\
+    \\COMMANDS (inspection):
+    \\    status [--json]   The settings, and whether THIS boot is frozen, in maintenance or failed
+    \\                      to freeze (with the reason).
+    \\    changes [--json]  What has been written since boot (A added, M modified, D deleted).
+    \\                      Only in a frozen boot; /proc /sys /dev /run are left out.
+    \\
+    \\COMMANDS (maintenance and recovery):
+    \\    maintenance [--upgrade] [--at HH:MM|none] [--timeout DUR] [--unattended] [--reboot]
+    \\                      Boot ONCE unfrozen with the root writable, so changes are permanent;
+    \\                      the boot after is frozen again. Does not reboot unless --reboot.
+    \\                      --upgrade     also run the update command in that boot (needs the
+    \\                                    maintenance runner started at boot, see contrib/)
+    \\                      --at HH:MM    RECURRING: every day at that time (24 h), via
+    \\                                    /etc/cron.d/dkfreeze; none removes it
+    \\                      --timeout DUR unattended boots reboot into the frozen system after
+    \\                                    DUR (90m, 2h; 1 minute to 48 hours; default 2h)
+    \\                      --unattended  this boot is scheduled (the timeout applies)
+    \\                      --reboot      run reboot now
+    \\    discard           Clear a kept device layer at the next boot (no-op for a RAM layer).
+    \\    finish            Clear a finished maintenance job (the maintenance runner calls it).
+    \\    commit            Not implemented (unsafe under a mounted overlay): use maintenance.
+    \\    help, version     Print this text / the version on standard output; exit 0.
+    \\
+    \\GLOBAL OPTIONS (anywhere on the command line):
+    \\    --root DIR        Work on the system under DIR instead of / (tests, image building).
+    \\    --dry-run         Print the files that would be written; write nothing.
+    \\    --help, --version Same as the commands help and version (-h and -V are not accepted).
+    \\  Command options (--profile, --json, ...) are valid only after their own command.
+    \\
+    \\EXAMPLES:
+    \\    dkfreeze enable                       freeze with profile protect
+    \\    dkfreeze enable --profile public      freeze, keep nothing
+    \\    dkfreeze exclude /srv/books           also keep /srv/books
+    \\    dkfreeze status --json                machine-readable state
+    \\    dkfreeze maintenance --upgrade --reboot   upgrade now, then freeze again
+    \\    dkfreeze --root /mnt/img --dry-run enable   preview on an image
+    \\
+    \\Kernel command line, one boot: dkfreeze=on|off|maintenance|discard, dkfreeze.mounts=on|off.
+    \\Not a security boundary: whoever is root can undo it.
+    \\Exit status: 0 success, 1 failure (reason on standard error), 2 usage error.
+    \\Manual: man dkfreeze    Design: docs/DKFREEZE-SPEC.md
     \\
 ;
 
-const Command = enum { enable, disable, status, profile, exclude, unexclude, changes, discard, maintenance, finish, update, mounts, commit, help, version };
+pub const Command = enum { enable, disable, status, profile, exclude, unexclude, changes, discard, maintenance, finish, update, mounts, commit, help, version };
 
 pub const Parsed = struct {
     root: []const u8 = "/",
